@@ -174,7 +174,7 @@ internal static class Describer
         0 => "",
         1 => items[0],
         2 => $"{items[0]} {lang.ListConjunctionAnd} {items[1]}",
-        _ => $"{string.Join(", ", items.Take(items.Count - 1))}, {lang.ListConjunctionAnd} {items[items.Count - 1]}",
+        _ => $"{string.Join(", ", items.Take(items.Count - 1))}{lang.SerialConjunctionAnd} {items[items.Count - 1]}",
     };
 
     private static string FormatNumberList(List<int> values, ICronLanguage lang)
@@ -231,13 +231,43 @@ internal static class Describer
             return lang.OnPhrase(dowDesc);
         }
 
+        // One part can name several weekdays, "Monday and Friday", and a day is only one of them.
+        bool severalDow = dowParts.Count > 1 || CountWeekdays(p) > 1;
         if (p.RequiresBothDayFields)
         {
-            string final = dowParts.Count > 1 ? lang.IfAlsoOneOfDaysOfWeek(dowDesc) : lang.IfAlsoDayOfWeek(dowDesc);
+            string final = severalDow ? lang.IfAlsoOneOfDaysOfWeek(dowDesc) : lang.IfAlsoDayOfWeek(dowDesc);
             return $"{lang.OnPhrase(domDesc)} {final}";
+        }
+
+        // "on day 1 or Monday and Friday" reads as if Monday and Friday were both needed, so several days
+        // on either side get a clause of their own: "on day 1, and on Monday and Friday".
+        if (severalDow || CountDaysOfMonth(p) > 1)
+        {
+            return $"{lang.OnPhrase(domDesc)}, {lang.ListConjunctionAnd} {lang.OnPhrase(dowDesc)}";
         }
         return $"{lang.OnPhrase(domDesc)} {lang.ListConjunctionOr} {dowDesc}";
     }
+
+    /// <summary>The weekdays the day-of-week field names, with or without <c>#n</c> or <c>L</c>.</summary>
+    private static int CountWeekdays(CronPattern p)
+    {
+        int count = 0;
+        for (int day = 0; day < 7; day++)
+        {
+            if (p.DaysOfWeek.HasAnyBit(day))
+            {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    /// <summary>The days the day-of-month field names: plain days, nearest weekdays, <c>L</c> and <c>LW</c>.</summary>
+    private static int CountDaysOfMonth(CronPattern p) =>
+        p.DaysOfMonth.CountSetValues(CronBits.All)
+        + p.DaysOfMonth.CountSetValues(CronBits.ClosestWeekday)
+        + (p.DaysOfMonth.IsFeatureEnabled(CronBits.Last) ? 1 : 0)
+        + (p.DaysOfMonth.IsFeatureEnabled(CronBits.ClosestWeekday) ? 1 : 0);
 
     private static string DescribeDom(CronPattern p, ICronLanguage lang)
     {

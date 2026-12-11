@@ -151,6 +151,9 @@ public sealed class CronComponent : IEquatable<CronComponent>
         return pos < _bitfields.Length && (_bitfields[pos] & bit) != 0;
     }
 
+    /// <summary>Whether any bit is set for <paramref name="pos"/>, which is assumed to be in range.</summary>
+    internal bool HasAnyBit(int pos) => _bitfields[pos] != 0;
+
     /// <summary>Fast path used by the matcher: assumes <paramref name="pos"/> is in range.</summary>
     internal bool Has(int pos, byte bit) => (_bitfields[pos] & bit) != 0;
 
@@ -218,7 +221,13 @@ public sealed class CronComponent : IEquatable<CronComponent>
                 throw new CronException(CronErrorKind.InvalidField, $"Empty value in the list '{field}'.");
             }
 
-            if (parsedPart.Contains('/'))
+            if (parsedPart == "*")
+            {
+                // A wildcard in a list, as in "*,15", matches every value too.
+                FromWildcard = true;
+                _bitfields.AsSpan(Min, Max - Min + 1).Fill(CronBits.All);
+            }
+            else if (parsedPart.Contains('/'))
             {
                 HandleStepping(parsedPart);
             }

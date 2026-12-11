@@ -61,13 +61,16 @@ public sealed class CronPattern : IEquatable<CronPattern>
     public CronComponent Years { get; }
 
     /// <summary>
-    /// Whether the day-of-month field is <c>*</c>. Unless <see cref="RequiresBothDayFields"/> is set,
-    /// a day matches when either its day of month or its weekday matches, except that a <c>*</c>
-    /// field is ignored.
+    /// Whether the day-of-month field is <c>*</c>, or a list whose first item is <c>*</c> (OCPS 1.0 section 6.1).
+    /// Unless <see cref="RequiresBothDayFields"/> is set, a day matches when either its day of month or its
+    /// weekday matches, except that a <c>*</c> field is ignored.
     /// </summary>
     public bool IsDayOfMonthWildcard { get; }
 
-    /// <summary>Whether the day-of-week field is <c>*</c>. See <see cref="IsDayOfMonthWildcard"/>.</summary>
+    /// <summary>
+    /// Whether the day-of-week field is <c>*</c>, or a list whose first item is <c>*</c>.
+    /// See <see cref="IsDayOfMonthWildcard"/>.
+    /// </summary>
     public bool IsDayOfWeekWildcard { get; }
 
     /// <summary>

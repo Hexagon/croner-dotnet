@@ -14,7 +14,7 @@
   <!-- NuGet -->
   <PropertyGroup>
     <PackageId>Croner</PackageId>
-    <VersionPrefix>1.0.0</VersionPrefix>
+    <VersionPrefix>1.1.0</VersionPrefix>
     <Authors>Hexagon</Authors>
     <Copyright>Copyright (c) Hexagon</Copyright>
     <Description>Cron for .NET: parse cron expressions (seconds, years, L, W, #, +), find next and previous occurrences in any TimeZoneInfo with correct daylight saving time handling, describe schedules in plain language, and run scheduled jobs. No dependencies.</Description>

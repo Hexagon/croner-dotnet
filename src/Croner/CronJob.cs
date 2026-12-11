@@ -35,6 +35,8 @@ public sealed class CronJob : IDisposable, IAsyncDisposable
     private readonly DateTimeOffset? _stopAt;
     private readonly TimeSpan _startAtRounding;
     private readonly DateTimeOffset? _once;
+    // When the one-off job runs: _once, moved DayOffset calendar days.
+    private readonly DateTimeOffset? _onceRun;
     // Not disposed: callbacks that are still running hold its token after Stop(), and a source without a timer or
     // linked tokens holds no resources.
     private readonly CancellationTokenSource _stopping = new();
@@ -48,6 +50,8 @@ public sealed class CronJob : IDisposable, IAsyncDisposable
     private int? _maxRuns;
     private DateTimeOffset? _currentRun;
     private DateTimeOffset? _previousRun;
+    // With MinimumInterval and StartAt: the last run CalculatePreviousRun found, so it continues from there.
+    private DateTimeOffset? _lastIntervalRun;
 
     /// <summary>
     /// Creates a job that only evaluates its schedule. Call <see cref="Start(Action{CronJob})"/> to run a callback.
@@ -160,6 +164,8 @@ public sealed class CronJob : IDisposable, IAsyncDisposable
         _paused = Options.StartPaused;
         Cron = cron;
         _once = runAt is DateTimeOffset once ? _zone.ToZone(once) : null;
+        // A one-off job runs at the same wall clock time DayOffset calendar days later.
+        _onceRun = _once is DateTimeOffset o ? _zone.ToZone(Croner.Cron.ShiftOnce(o, Options.DayOffset, _zone)) : null;
 
         if (callback is not null)
         {
@@ -177,7 +183,10 @@ public sealed class CronJob : IDisposable, IAsyncDisposable
     /// <summary>The parsed schedule, or <c>null</c> for a one-off job.</summary>
     public Cron? Cron { get; }
 
-    /// <summary>The run time of a one-off job, or <c>null</c> for a cron job.</summary>
+    /// <summary>
+    /// The time a one-off job was created with, or <c>null</c> for a cron job. With <see cref="CronJobOptions.DayOffset"/>
+    /// it runs at the same wall clock time that many calendar days later.
+    /// </summary>
     public DateTimeOffset? RunOnceAt => _once;
 
     /// <summary>The value of <see cref="CronJobOptions.Context"/>.</summary>
@@ -500,6 +509,7 @@ public sealed class CronJob : IDisposable, IAsyncDisposable
             DateTimeOffset now = nowOverride ?? Now();
             if (NextTarget(null, now) is not DateTimeOffset next)
             {
+                Complete();
                 return;
             }
             TimeSpan wait = next - now;
@@ -512,6 +522,7 @@ public sealed class CronJob : IDisposable, IAsyncDisposable
             }
             if (NextTarget(previous, now) is not DateTimeOffset target)
             {
+                Complete();
                 return;
             }
 
@@ -529,6 +540,18 @@ public sealed class CronJob : IDisposable, IAsyncDisposable
         }
     }
 
+    /// <summary>
+    /// Marks a job that has no runs left (a one-off job that has run, <see cref="CronJobOptions.MaxRuns"/> used up,
+    /// <see cref="CronJobOptions.StopAt"/> passed) as stopped. Unlike <see cref="Stop"/>, the token of a run that is
+    /// still going, such as the last one, is not cancelled. Call with <c>_lock</c> held.
+    /// </summary>
+    private void Complete()
+    {
+        _kill = true;
+        _timer?.Dispose();
+        _timer = null;
+    }
+
     private void CheckTrigger(DateTimeOffset target)
     {
         DateTimeOffset now = Now();
@@ -544,6 +567,11 @@ public sealed class CronJob : IDisposable, IAsyncDisposable
             if (shouldRun && !isBlocked && _maxRuns is not null)
             {
                 _maxRuns--;
+                if (_maxRuns == 0)
+                {
+                    // The last run sees the job stopped.
+                    Complete();
+                }
             }
         }
 
@@ -648,62 +676,50 @@ public sealed class CronJob : IDisposable, IAsyncDisposable
     // Schedule calculations (call with _lock held)
     // ------------------------------------------------------------------
 
-    private TimeSpan DayOffset => TimeSpan.FromDays(Options.DayOffset);
-
-    private DateTimeOffset? Shift(DateTimeOffset? date) => date is DateTimeOffset d ? _zone.ToZone(d - DayOffset) : null;
-
-    private DateTimeOffset? Unshift(DateTimeOffset? date) => date is DateTimeOffset d ? _zone.ToZone(d + DayOffset) : null;
-
     /// <summary>
-    /// The next run after <paramref name="reference"/> (default now). With a day offset, the pattern is searched in
-    /// shifted time, so the reference, startAt and stopAt are all compared with the actual run time.
+    /// The next run after <paramref name="reference"/> (default now). The reference, startAt and stopAt are all
+    /// compared with the actual run time, <see cref="CronJobOptions.DayOffset"/> included.
     /// </summary>
     private DateTimeOffset? NextTarget(DateTimeOffset? reference, DateTimeOffset now) =>
-        Unshift(Next(Shift(reference), Shift(now)!.Value, Shift(_startAt), Shift(_stopAt)));
+        Next(reference is DateTimeOffset r ? _zone.ToZone(r) : null, now, _startAt, _stopAt);
 
     private DateTimeOffset? PreviousTarget(DateTimeOffset? reference, DateTimeOffset now) =>
-        Unshift(Previous(Shift(reference ?? now)!.Value, Shift(_startAt), Shift(_stopAt)));
+        Previous(_zone.ToZone(reference ?? now), _startAt, _stopAt);
 
     private DateTimeOffset? Next(DateTimeOffset? previousRun, DateTimeOffset now, DateTimeOffset? startAt, DateTimeOffset? stopAt)
     {
         bool isEnumerating = previousRun is not null;
         bool hasPreviousRun = previousRun is not null || _currentRun is not null;
 
-        // With startAt and an interval but no previous run, work out when the last run should have been.
-        bool startAtInFutureWithInterval = false;
+        // With startAt and an interval but no previous run, work out when the last run should have been. With
+        // startAt in the future there is none, and the first run is the first match from startAt on.
         if (previousRun is null && startAt is not null && Options.MinimumInterval > TimeSpan.Zero)
         {
             previousRun = CalculatePreviousRun(startAt.Value, now);
-            if (previousRun is not null)
-            {
-                hasPreviousRun = true;
-            }
-            startAtInFutureWithInterval = previousRun is null;
+            hasPreviousRun = previousRun is not null;
         }
 
         DateTimeOffset reference = previousRun ?? now;
 
-        // The search never starts before startAt.
+        // The search never starts before startAt, and a run before startAt does not count, so the interval does
+        // not delay the first run.
         if (startAt is not null && reference < startAt)
         {
-            reference = startAtInFutureWithInterval ? startAt.Value : startAt.Value.AddSeconds(-1);
+            reference = startAt.Value.AddSeconds(-1);
+            hasPreviousRun = false;
         }
 
         DateTimeOffset? nextRun;
-        if (_once is DateTimeOffset once)
+        if (_onceRun is DateTimeOffset once)
         {
             nextRun = once;
             long past = (reference - once).Ticks;
             if ((startAt is not null && once < startAt - _startAtRounding)
-                || (_currentRun is not null && once + DayOffset <= _currentRun)
+                || (_currentRun is not null && once <= _currentRun)
                 || (isEnumerating ? past >= 0 : past > TimeSpan.TicksPerSecond && !Options.RunIfPast))
             {
                 return null;
             }
-        }
-        else if (startAtInFutureWithInterval)
-        {
-            nextRun = startAt;
         }
         else
         {
@@ -724,7 +740,7 @@ public sealed class CronJob : IDisposable, IAsyncDisposable
             reference = stopAt.Value;
         }
 
-        if (_once is DateTimeOffset once)
+        if (_onceRun is DateTimeOffset once)
         {
             return once < reference ? once : null;
         }
@@ -736,7 +752,7 @@ public sealed class CronJob : IDisposable, IAsyncDisposable
             // the same second as a reference with a fraction of a second counts, unless there is an interval.
             DateTimeOffset latest = reference - Options.MinimumInterval;
             bool inclusive = Options.MinimumInterval > TimeSpan.Zero || latest.Ticks % TimeSpan.TicksPerSecond != 0;
-            previous = Cron!.FindOccurrence(inclusive ? TruncateToSecond(latest) : latest, _zone, inclusive, Direction.Backward);
+            previous = Cron!.FindOccurrence(inclusive ? TruncateToSecond(latest) : latest, _zone, inclusive, Direction.Backward, Options.DayOffset);
         }
         catch (CronException)
         {
@@ -752,8 +768,8 @@ public sealed class CronJob : IDisposable, IAsyncDisposable
         try
         {
             return hasPreviousRun && Options.MinimumInterval > TimeSpan.FromSeconds(1)
-                ? Cron!.FindOccurrence(TruncateToSecond(reference) + Options.MinimumInterval, _zone, true, Direction.Forward)
-                : Cron!.FindOccurrence(reference, _zone, false, Direction.Forward);
+                ? Cron!.FindOccurrence(TruncateToSecond(reference) + Options.MinimumInterval, _zone, true, Direction.Forward, Options.DayOffset)
+                : Cron!.FindOccurrence(reference, _zone, false, Direction.Forward, Options.DayOffset);
         }
         catch (CronException)
         {
@@ -763,23 +779,45 @@ public sealed class CronJob : IDisposable, IAsyncDisposable
 
     /// <summary>
     /// With startAt and an interval and no previous run: the last run there would have been between startAt and now,
-    /// or <c>null</c> when startAt is in the future.
+    /// or <c>null</c> when the first run, the first match from startAt on, is still ahead.
     /// </summary>
+    /// <remarks>
+    /// The runs since startAt are the same on every call, so the walk continues from the last run it found instead
+    /// of walking all of them again. It starts over when that run is after now, as when the clock went back or
+    /// an enumeration searches from an earlier time.
+    /// </remarks>
     private DateTimeOffset? CalculatePreviousRun(DateTimeOffset startAt, DateTimeOffset now)
     {
         if (startAt > now)
         {
             return null;
         }
-        DateTimeOffset previous = startAt;
+
+        DateTimeOffset previous;
+        if (_lastIntervalRun is DateTimeOffset found && found <= now)
+        {
+            previous = found;
+        }
+        else
+        {
+            // startAt is not a run unless the pattern matches it, so start from the first match.
+            if (FindNext(startAt.AddSeconds(-1), false) is not DateTimeOffset first || first > now)
+            {
+                return null;
+            }
+            previous = first;
+        }
+
         while (previous + Options.MinimumInterval <= now)
         {
-            if (FindNext(previous, true) is not DateTimeOffset next)
+            // A run after now has not happened yet; it is the next run.
+            if (FindNext(previous, true) is not DateTimeOffset next || next > now)
             {
                 break;
             }
             previous = next;
         }
+        _lastIntervalRun = previous;
         return previous;
     }
 

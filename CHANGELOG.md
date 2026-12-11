@@ -1,6 +1,50 @@
 # Changelog
 
-## 1.0.0 (unreleased)
+## 1.1.0 (2026-12-11)
+
+Fixes and additions from croner for JavaScript 11.1.0 and its unreleased 11.2.0.
+
+### Added
+
+- `Cron.Validate(pattern, options)` checks a pattern without throwing, and returns a `CronValidation` with
+  `IsValid` and, for an invalid pattern, the `Error`, `Message` and `Kind`, plus `Field` and `Value` when the
+  error is about one field (as `Cron.validate()` in croner for JavaScript).
+- `CronException.Field` (a new `CronField` enum) and `CronException.Value`: the field an error is about and the
+  field as written, e.g. `CronField.Minute` and `"61"` for `61 * * * *`. The message names them too.
+- `ICronLanguage.SerialConjunctionAnd`, with a default of `", " + ListConjunctionAnd`.
+
+### Changed
+
+- `DayOffset` moves each run in calendar days instead of 24-hour steps. A move across a DST change put the run
+  an hour off: `0 0 * * *` in `Europe/Stockholm` with `DayOffset = -1` ran at 00:00 and 23:00 on 29 March 2025,
+  and not on 30 March. The job now runs at the same wall clock time, `DayOffset` calendar days from the match,
+  and the DST rules apply on the day it runs. One-off jobs move the same way, and `IsMatch` still tests the
+  pattern itself.
+- A started job that has no runs left (a one-off job that has run, `MaxRuns` used up, `StopAt` passed, or a
+  one-off job created with a past time) is stopped: `IsStopped` is `true`, already during the last run. The
+  token passed to that run is not cancelled.
+- A day field whose first list item is `*` (or `?`) counts as unrestricted, as in OCPS 1.0 section 6.1:
+  `0 12 *,1 * MON` runs on Mondays only, and `0 12 1 * *,MON` on the 1st only.
+
+### Fixed
+
+- `*` as a list item, as in `*,15`, threw `CronException`. It matches every value, as in croner for JavaScript.
+- With `MinimumInterval` and a `StartAt` in the past, the next match was skipped when it was more than one
+  interval after the last run but still ahead: `0 0 0 * * *` with a one-hour interval and `StartAt` at 21:58
+  ran first at midnight a day later.
+- With `MinimumInterval` and a `StartAt` in the future, the first run was at `StartAt` even when the pattern does
+  not match it: `0 0 12 * * *` with a one-hour interval and `StartAt` at 10:30 ran at 10:30. Once `StartAt` had
+  passed, the interval counted from `StartAt` instead of from the first match. The first run is now the first
+  match from `StartAt` on, and the interval counts from there.
+- With `MinimumInterval` and a `StartAt` in the past, every search without a reference walked all runs since
+  `StartAt` again, so each run took longer the longer the job ran. The search now continues from the last run
+  it found.
+- `Describe()` read `0 0 1 * MON,FRI` as "on day 1 or Monday and Friday". Several days on either side now get
+  a clause of their own: "on day 1, and on Monday and Friday". With AND, several weekdays read "(if it is also
+  one of: Monday and Friday)".
+- `Swedish` put a comma before "och" in lists of three or more ("tisdag, och fredag").
+
+## 1.0.0 (2026-11-26)
 
 The first stable release. The pattern syntax, DST rules and test cases match croner for JavaScript 11.0.1
 (and its unreleased fixes) and croner-rust 5.0.1 (and its unreleased fixes). From this release on, the
