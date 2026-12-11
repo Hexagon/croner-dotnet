@@ -135,7 +135,8 @@ internal sealed class CronParser
             throw new CronException(CronErrorKind.EmptyPattern);
         }
 
-        if (upper.Contains('@'))
+        bool nickname = upper.Contains('@');
+        if (nickname)
         {
             upper = HandleNicknames(upper, Options.Seconds == SecondsMode.Required, Options.Year == YearMode.Required);
         }
@@ -143,9 +144,14 @@ internal sealed class CronParser
         var parts = new List<string>(upper.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
         int numParts = parts.Count;
 
+        // The fields as written, for errors about one field
+        var written = nickname ? new List<string>(parts)
+            : new List<string>(pattern.Trim().Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+
         if (numParts == 5)
         {
             parts.Insert(0, "0");
+            written.Insert(0, "0");
         }
         else if (Options.Seconds == SecondsMode.Disallowed)
         {
@@ -155,6 +161,7 @@ internal sealed class CronParser
         if (parts.Count == 6)
         {
             parts.Add("*");
+            written.Add("*");
         }
         else if (Options.Year == YearMode.Disallowed)
         {
@@ -185,18 +192,39 @@ internal sealed class CronParser
             throw new CronException(CronErrorKind.InvalidPattern, "Pattern must have between 5 and 7 fields.");
         }
 
+        return ParseFields(upper, parts, written);
+    }
+
+    /// <summary>
+    /// Runs <paramref name="action"/>, and rethrows a <see cref="CronException"/> from it as being about field
+    /// <paramref name="index"/>, with the field as it was written.
+    /// </summary>
+    private static T InField<T>(int index, List<string> written, Func<T> action)
+    {
+        try
+        {
+            return action();
+        }
+        catch (CronException ex) when (ex.Field is null)
+        {
+            throw new CronException(ex.Kind, ex.Detail, (CronField)index, written[index]);
+        }
+    }
+
+    private Cron ParseFields(string upper, List<string> parts, List<string> written)
+    {
         // Names are only valid in their own field, so "0 0 * MON *" is rejected instead of read as January.
-        parts[4] = ReplaceNames(parts[4], "month", MonthNames, (i, _) => i + 1);
+        parts[4] = InField(4, written, () => ReplaceNames(parts[4], "month", MonthNames, (i, _) => i + 1));
         bool quartz = Options.QuartzWeekdays;
         string dow = parts[5];
-        parts[5] = ReplaceNames(dow, "day-of-week", WeekdayNames, (i, start) =>
+        parts[5] = InField(5, written, () => ReplaceNames(dow, "day-of-week", WeekdayNames, (i, start) =>
         {
             // `-SUN` ends a range, so in standard mode it is read as 7 to make ranges like SAT-SUN work.
             // SUN-SUN stays Sunday only. In Quartz mode SUN is 1 and X-SUN is a range that wraps around the week.
             bool endsRange = start > 0 && dow[start - 1] == '-'
                 && !(start >= 4 && string.CompareOrdinal(dow, start - 4, "SUN", 0, 3) == 0);
             return quartz ? i + 1 : i == 0 && endsRange ? 7 : i;
-        });
+        }));
 
         // '?' is an alias for '*' in day-of-month and day-of-week
         parts[3] = parts[3].Replace('?', '*');
@@ -210,28 +238,31 @@ internal sealed class CronParser
             parts[5] = parts[5].Substring(1);
         }
 
-        ThrowAtIllegalCharacters(parts);
+        ThrowAtIllegalCharacters(parts, written);
 
-        bool starDom = parts[3] == "*";
-        bool starDow = parts[5] == "*";
+        // A day field is unrestricted when its first list item is a wildcard, so "*,15" counts as "*" when
+        // combining day-of-month and day-of-week (OCPS 1.0 section 6.1). "1,*" and "L,*" stay restricted.
+        bool starDom = FirstListItem(parts[3]) == "*";
+        bool starDow = FirstListItem(parts[5]) == "*";
 
-        CronComponent Make(ushort min, ushort max, byte features, ushort offset, string field, bool wrapRanges = false)
-        {
-            var c = new CronComponent(min, max, features, offset);
-            c.SetLenientSteps(Options.LenientSteps);
-            c.SetWrapRanges(wrapRanges);
-            c.Parse(field);
-            return c;
-        }
+        CronComponent Make(int index, ushort min, ushort max, byte features, ushort offset, bool wrapRanges = false) =>
+            InField(index, written, () =>
+            {
+                var c = new CronComponent(min, max, features, offset);
+                c.SetLenientSteps(Options.LenientSteps);
+                c.SetWrapRanges(wrapRanges);
+                c.Parse(parts[index]);
+                return c;
+            });
 
-        var seconds = Make(0, 59, CronBits.None, 0, parts[0]);
-        var minutes = Make(0, 59, CronBits.None, 0, parts[1]);
-        var hours = Make(0, 23, CronBits.None, 0, parts[2]);
-        var days = Make(1, 31, CronBits.Last | CronBits.ClosestWeekday, 0, parts[3]);
-        var months = Make(1, 12, CronBits.None, 0, parts[4]);
-        var daysOfWeek = Make(0, 7, CronBits.Last | CronBits.NthAll, (ushort)(Options.QuartzWeekdays ? 1 : 0), parts[5],
+        var seconds = Make(0, 0, 59, CronBits.None, 0);
+        var minutes = Make(1, 0, 59, CronBits.None, 0);
+        var hours = Make(2, 0, 23, CronBits.None, 0);
+        var days = Make(3, 1, 31, CronBits.Last | CronBits.ClosestWeekday, 0);
+        var months = Make(4, 1, 12, CronBits.None, 0);
+        var daysOfWeek = Make(5, 0, 7, CronBits.Last | CronBits.NthAll, (ushort)(Options.QuartzWeekdays ? 1 : 0),
             wrapRanges: Options.QuartzWeekdays); // Quartz wraps SAT-SUN (7-1) and FRI-MON (6-2) around the week
-        var years = Make((ushort)Cron.MinYear, (ushort)Cron.MaxYear, CronBits.None, 0, parts[6]);
+        var years = Make(6, (ushort)Cron.MinYear, (ushort)Cron.MaxYear, CronBits.None, 0);
 
         // 7 is Sunday too, in the standard numbering
         if (!Options.QuartzWeekdays)
@@ -271,7 +302,13 @@ internal sealed class CronParser
         }
     }
 
-    private static void ThrowAtIllegalCharacters(List<string> parts)
+    private static string FirstListItem(string field)
+    {
+        int comma = field.IndexOf(',');
+        return comma < 0 ? field : field.Substring(0, comma);
+    }
+
+    private static void ThrowAtIllegalCharacters(List<string> parts, List<string> written)
     {
         for (int i = 0; i < parts.Count; i++)
         {
@@ -283,8 +320,8 @@ internal sealed class CronParser
                     || (i == 5 && ch is '#' or 'L' or '?');
                 if (!allowed)
                 {
-                    throw new CronException(CronErrorKind.IllegalCharacter,
-                        $"'{ch}' in field '{part}'");
+                    InField<int>(i, written, () => throw new CronException(CronErrorKind.IllegalCharacter,
+                        $"'{ch}' in field '{part}'"));
                 }
             }
         }

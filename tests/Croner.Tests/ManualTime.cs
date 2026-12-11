@@ -31,6 +31,15 @@ internal sealed class ManualTime : TimeProvider
         return timer;
     }
 
+    /// <summary>Sets the clock, as when the system clock is changed, without firing timers.</summary>
+    public void Set(DateTimeOffset now)
+    {
+        lock (_lock)
+        {
+            _now = now;
+        }
+    }
+
     /// <summary>Moves the clock forward, firing due timers in order.</summary>
     public void Advance(TimeSpan by)
     {

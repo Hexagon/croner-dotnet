@@ -72,6 +72,18 @@ var quartz = Cron.Parse("0 0 12 ? * 2-6", new CronParserOptions
 
 `Cron` implements `IParsable<Cron>`, so it works with generic parsing code and configuration binders that use it.
 
+To check a pattern, for example in a form or a configuration loader, and tell why it is invalid, use `Cron.Validate`. It never throws:
+
+```csharp
+CronValidation result = Cron.Validate("0 0 32 * *");
+result.IsValid;   // false
+result.Field;     // CronField.DayOfMonth
+result.Value;     // "32", as written
+result.Message;   // the message Cron.Parse throws
+```
+
+A `CronException` about one field has the same `Field` and `Value`. Errors about the whole pattern, such as a wrong number of fields, have neither.
+
 ### Next and previous occurrences
 
 Each search takes a start time and, optionally, whether that time itself may be returned (`inclusive`, default `false`). Results are whole seconds.
@@ -165,6 +177,8 @@ Callbacks can be `Action<CronJob>`, `Func<CronJob, Task>` or `Func<CronJob, Canc
 
 A `CronJob` created without a callback only evaluates its schedule; `Start(callback)` starts it later.
 
+A started job that has no runs left, because a one-off job has run, `MaxRuns` is used up or `StopAt` has passed, stops by itself: `IsStopped` is `true`, already during the last run. The token of that run is not cancelled.
+
 | Member | Description |
 | --- | --- |
 | `GetNextRun(from?)` | The next run after `from` (default now), or `null` |
@@ -172,7 +186,7 @@ A `CronJob` created without a callback only evaluates its schedule; `Start(callb
 | `GetPreviousRuns(before?)` | Lazily enumerates past runs, most recent first |
 | `GetTimeToNextRun(from?)` | Time until the next run |
 | `IsMatch(time)` | Whether a time matches the schedule |
-| `IsScheduled` / `IsPaused` / `IsExecuting` / `IsStopped` | Waiting for a future run / paused / a callback is executing / stopped for good |
+| `IsScheduled` / `IsPaused` / `IsExecuting` / `IsStopped` | Waiting for a future run / paused / a callback is executing / stopped for good, also when a started job has no runs left |
 | `CurrentRun` / `PreviousRun` | Start of the current (or latest) run / latest completed run |
 | `RemainingRuns` | Remaining runs with `MaxRuns`, otherwise `null` |
 | `Cron` / `RunOnceAt` | The parsed schedule / the time of a one-off job |
@@ -189,7 +203,7 @@ A `CronJob` created without a callback only evaluates its schedule; `Start(callb
 | `StartAt` / `StopAt` | `null` | Run only from `StartAt` (inclusive) until `StopAt` (exclusive) |
 | `MaxRuns` | unlimited | Maximum number of scheduled runs |
 | `MinimumInterval` | `0` | Minimum time between runs (whole seconds) |
-| `DayOffset` | `0` | Run this many days after (or, negative, before) each match |
+| `DayOffset` | `0` | Run this many calendar days after (or, negative, before) each match, at the same wall clock time |
 | `StartPaused` | `false` | Create the job paused |
 | `PreventOverlap` | `false` | Skip a run while the previous one is still executing |
 | `OnSkipped` | `null` | Called when `PreventOverlap` skips a run (implies `PreventOverlap`) |
@@ -285,6 +299,7 @@ Advance the clock one run at a time: a single `Advance(TimeSpan.FromHours(3))` i
 - With 5 fields, seconds default to `0`; without a year, any year matches.
 - Steps need a starting point, as in Vixie cron and OCPS: `*/10` and `5-59/10` work; `0/10` and `/10` need `LenientSteps`.
 - When both day of month and day of week are set, a day matching **either** runs (OR, as in Vixie cron). Use `RequireBothDayFields = true`, or prefix the day of week with `+` (`0 0 1 * +MON`), to require both.
+- A day field whose first list item is `*` counts as `*` there (OCPS 1.0 §6.1): `0 12 *,1 * MON` runs on Mondays only. A `*` later in a list matches every value but leaves the field restricted, so `0 12 1,* * MON` runs every day.
 
 | Nickname | Equivalent |
 | --- | --- |
@@ -304,6 +319,8 @@ Patterns describe wall clock time, but a time zone's clock sometimes skips an ho
 - **Interval and wildcard jobs** (everything else, e.g. `*/5 * * * *` or `0 30 1,13 * * *`):
   - times skipped by a jump forward are skipped;
   - times that happen twice run twice, in real order.
+
+With `CronJobOptions.DayOffset`, a job runs at the wall clock time of each match moved that many calendar days, and these rules apply on the day it runs: `0 0 * * *` with `DayOffset = -1` in `Europe/Stockholm` runs at 00:00 on 29, 30 and 31 March 2025, and `30 2 * * *` runs at 03:00 on 30 March, when 02:30 does not exist.
 
 Searches never return a time they have already passed, also when starting inside a repeated hour, in either direction. These are the same rules, with the same test cases, as in [croner for JavaScript](https://github.com/Hexagon/croner) (11.x) and [croner-rust](https://github.com/Hexagon/croner-rust) (5.x), and as Vixie cron for single values.
 

@@ -74,6 +74,9 @@ public sealed class Swedish : ICronLanguage
     public string ListConjunctionOr => "eller";
 
     /// <inheritdoc />
+    public string SerialConjunctionAnd => " och";
+
+    /// <inheritdoc />
     public IReadOnlyList<string> DayOfWeekNames { get; } =
         ["söndag", "måndag", "tisdag", "onsdag", "torsdag", "fredag", "lördag"];
 

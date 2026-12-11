@@ -89,6 +89,33 @@ public sealed class Cron : IEquatable<Cron>, IParsable<Cron>
     public static bool TryParse([NotNullWhen(true)] string? pattern, CronParserOptions? options, [NotNullWhen(true)] out Cron? cron) =>
         new CronParser(options).TryParse(pattern, out cron);
 
+    /// <summary>
+    /// Checks a cron pattern without keeping the result, and tells why it is invalid: the message, the kind of
+    /// failure and, when the failure is about one field, the field and its value as written. Never throws.
+    /// </summary>
+    /// <example>
+    /// <code>
+    /// CronValidation result = Cron.Validate("0 0 32 * *");
+    /// // result.IsValid == false, result.Field == CronField.DayOfMonth, result.Value == "32"
+    /// </code>
+    /// </example>
+    public static CronValidation Validate(string? pattern, CronParserOptions? options = null)
+    {
+        if (pattern is null)
+        {
+            return CronValidation.Invalid(new CronException(CronErrorKind.EmptyPattern));
+        }
+        try
+        {
+            new CronParser(options).Parse(pattern);
+            return CronValidation.Valid;
+        }
+        catch (CronException ex)
+        {
+            return CronValidation.Invalid(ex);
+        }
+    }
+
     /// <inheritdoc />
     static Cron IParsable<Cron>.Parse(string s, IFormatProvider? provider) => Parse(s);
 
@@ -437,17 +464,24 @@ public sealed class Cron : IEquatable<Cron>, IParsable<Cron>
     /// <paramref name="direction"/> along the absolute time line.
     /// </summary>
     /// <remarks>
+    /// <para>
     /// A clock that goes back repeats a range of wall clock times, and one wall clock walk covers only
     /// one half of it. When the start sits on the half the search meets first, the other half still lies
     /// ahead: the search walks it too, from its edge, and keeps the nearer match.
+    /// </para>
+    /// <para>
+    /// With <paramref name="dayOffset"/>, an occurrence is the wall clock time of a match moved that many calendar
+    /// days, and the DST rules apply on the day it lands on. The walk is over the wall clock times the pattern is
+    /// matched against: those of the instants searched, moved back <paramref name="dayOffset"/> days.
+    /// </para>
     /// </remarks>
-    internal DateTimeOffset FindOccurrence(DateTimeOffset start, Zone zone, bool inclusive, Direction direction)
+    internal DateTimeOffset FindOccurrence(DateTimeOffset start, Zone zone, bool inclusive, Direction direction, int dayOffset = 0)
     {
         DateTimeOffset origin = zone.ToZone(start);
         bool fixedTime = JobType == JobType.FixedTime;
         Fold firstHalf = direction == Direction.Forward ? Fold.Earlier : Fold.Later;
 
-        DateTimeOffset inFold = Walk(origin, zone, inclusive, direction, fixedTime);
+        DateTimeOffset inFold = Walk(origin, zone, inclusive, direction, fixedTime, dayOffset);
 
         if (fixedTime && direction == Direction.Forward)
         {
@@ -465,14 +499,15 @@ public sealed class Cron : IEquatable<Cron>, IParsable<Cron>
             return inFold;
         }
 
-        DateTimeOffset inOtherFold = Walk(otherEdge, zone, true, direction, fixedTime);
+        DateTimeOffset inOtherFold = Walk(otherEdge, zone, true, direction, fixedTime, dayOffset);
         return Precedes(direction, inOtherFold, inFold) ? inOtherFold : inFold;
     }
 
-    private DateTimeOffset Walk(DateTimeOffset origin, Zone zone, bool inclusive, Direction direction, bool fixedTime)
+    private DateTimeOffset Walk(DateTimeOffset origin, Zone zone, bool inclusive, Direction direction, bool fixedTime, int dayOffset)
     {
         int step = Step(direction);
-        DateTime cursor = Truncate(origin.DateTime);
+        // The cursor is the wall clock time the pattern is matched against; the job runs dayOffset days later.
+        DateTime cursor = AddCivilDays(Truncate(origin.DateTime), -dayOffset);
         if (!inclusive)
         {
             cursor = AddCivilSeconds(cursor, step);
@@ -517,7 +552,8 @@ public sealed class Cron : IEquatable<Cron>, IParsable<Cron>
                 continue;
             }
 
-            Resolution resolution = zone.Resolve(cursor);
+            DateTime run = AddCivilDays(cursor, dayOffset);
+            Resolution resolution = zone.Resolve(run);
             switch (resolution.Kind)
             {
                 case ResolutionKind.Single:
@@ -565,12 +601,13 @@ public sealed class Cron : IEquatable<Cron>, IParsable<Cron>
                     // DST gap (spring forward). Only a wall clock time the pattern schedules is carried past the gap.
                     if (fixedTime)
                     {
-                        (DateTime afterGap, DateTimeOffset resolvedAfterGap) = GapEdge(cursor, Direction.Forward, zone);
+                        (DateTime afterGap, DateTimeOffset resolvedAfterGap) = GapEdge(run, Direction.Forward, zone);
+                        DateTime matchAfterGap = AddCivilDays(afterGap, -dayOffset);
 
                         // The fixed hour/minute/second were skipped; only the date fields must still match.
-                        if (Pattern.DayMatch(afterGap.Year, afterGap.Month, afterGap.Day, afterGap.DayOfWeek)
-                            && Pattern.MonthMatch(afterGap.Month)
-                            && Pattern.YearMatch(afterGap.Year))
+                        if (Pattern.DayMatch(matchAfterGap.Year, matchAfterGap.Month, matchAfterGap.Day, matchAfterGap.DayOfWeek)
+                            && Pattern.MonthMatch(matchAfterGap.Month)
+                            && Pattern.YearMatch(matchAfterGap.Year))
                         {
                             int cmp = resolvedAfterGap.UtcTicks.CompareTo(origin.UtcTicks);
                             bool matchesDirection = cmp < 0
@@ -583,8 +620,8 @@ public sealed class Cron : IEquatable<Cron>, IParsable<Cron>
                         }
 
                         cursor = direction == Direction.Backward
-                            ? GapEdge(cursor, Direction.Backward, zone).At
-                            : afterGap;
+                            ? AddCivilDays(GapEdge(run, Direction.Backward, zone).At, -dayOffset)
+                            : matchAfterGap;
                     }
                     else
                     {
@@ -680,6 +717,28 @@ public sealed class Cron : IEquatable<Cron>, IParsable<Cron>
             throw new CronException(CronErrorKind.SearchLimitExceeded);
         }
         return new DateTime(ticks, DateTimeKind.Unspecified);
+    }
+
+    private static DateTime AddCivilDays(DateTime cursor, int days) =>
+        days == 0 ? cursor : AddCivilSeconds(cursor, days * 86_400L);
+
+    /// <summary>
+    /// When a job created for the wall clock time of <paramref name="once"/> runs, moved <paramref name="days"/>
+    /// calendar days: a time in a gap (spring forward) runs at the end of the gap, and a repeated time (fall back)
+    /// at its first occurrence. Fractions of a second are kept.
+    /// </summary>
+    internal static DateTimeOffset ShiftOnce(DateTimeOffset once, int days, Zone zone)
+    {
+        if (days == 0)
+        {
+            return once;
+        }
+        DateTime wall = once.DateTime;
+        long fraction = wall.Ticks % TimeSpan.TicksPerSecond;
+        DateTime run = AddCivilDays(Truncate(wall), days);
+        Resolution resolution = zone.Resolve(run);
+        DateTimeOffset at = resolution.Kind == ResolutionKind.Gap ? GapEdge(run, Direction.Forward, zone).Instant : resolution.Earlier;
+        return at.AddTicks(fraction);
     }
 
     private static DateTime WithTime(DateTime cursor, int hour, int minute, int second) =>

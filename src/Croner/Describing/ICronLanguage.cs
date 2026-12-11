@@ -84,6 +84,12 @@ public interface ICronLanguage
     /// <summary>"or"</summary>
     string ListConjunctionOr { get; }
 
+    /// <summary>
+    /// What comes before the last item of a list of three or more, e.g. <c>", and"</c> in English (the serial
+    /// comma) and <c>" och"</c> in Swedish.
+    /// </summary>
+    string SerialConjunctionAnd => ", " + ListConjunctionAnd;
+
     /// <summary>Day names, Sunday first.</summary>
     IReadOnlyList<string> DayOfWeekNames { get; }
 
