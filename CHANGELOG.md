@@ -1,9 +1,8 @@
 # Changelog
 
-## Unreleased
+## 1.2.0 (2026-12-17)
 
-Fixes from croner for JavaScript 11.2.0. The year-step change below moves existing schedules, so release this as a
-minor version.
+Fixes from croner for JavaScript 11.2.0. The year-step change below moves existing schedules.
 
 ### Changed
 
