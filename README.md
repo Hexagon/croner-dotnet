@@ -347,7 +347,7 @@ Croner follows the [Open Cron Pattern Specification](https://github.com/open-sou
 | --- | --- | --- |
 | 1.0 Five fields, lists, ranges, steps, names, OR of day fields | ✅ | |
 | 1.1 Nicknames | ✅ with deviations | Nicknames are case-insensitive (`@Daily` works). `@reboot` is rejected with a clear error: it is an event, not a time. `@midnight` is an extra alias of `@daily`. |
-| 1.2 Seconds and years | ✅ | Years 1 to 5000. |
+| 1.2 Seconds and years | ✅ | Years 1 to 5000. Wildcard year steps count from year 0, so `*/2` is even years, as 1.2 requires. |
 | 1.3 `L`, `W`, `LW`, `#` | ✅ | `L` and `LW` also in day-of-month lists. |
 | 1.4 `+` (AND), `?` | ✅ with deviation | DST handling as described above, not §4.3.1. `?` is only accepted in the day fields. |
 

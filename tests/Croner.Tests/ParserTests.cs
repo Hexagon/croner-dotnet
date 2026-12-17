@@ -5,6 +5,27 @@ namespace Croner.Tests;
 
 public class ParserTests
 {
+    // OCPS 1.2 section 4.4: a wildcard year step expands from an even lower bound, so */2 is even years.
+    [Theory]
+    [InlineData("0 0 0 1 1 * */2", new[] { 2026, 2028, 2030 })]
+    [InlineData("0 0 0 1 1 * */4", new[] { 2028, 2032, 2036 })]
+    [InlineData("0 0 0 1 1 * */1", new[] { 2026, 2027, 2028 })]
+    [InlineData("0 0 0 1 1 * 1971-2199/2", new[] { 2027, 2029, 2031 })]
+    [InlineData("0 0 0 1 1 * */5000", new[] { 5000 })]
+    public void WildcardYearStepsCountFromZero(string pattern, int[] years)
+    {
+        var from = new DateTimeOffset(2025, 6, 1, 0, 0, 0, TimeSpan.Zero);
+        Assert.Equal(years, Cron.Parse(pattern).GetNextOccurrences(from, TimeZoneInfo.Utc).Take(3).Select(d => d.Year));
+    }
+
+    [Fact]
+    public void YearStepLargerThanTheRangeIsRejected()
+    {
+        Assert.Throws<CronException>(() => Cron.Parse("0 0 0 1 1 * */5001"));
+        var lenient = new CronParser(new CronParserOptions { LenientSteps = true });
+        Assert.Equal(2026, lenient.Parse("0 0 0 1 1 * /2").GetNextOccurrence(new DateTimeOffset(2025, 6, 1, 0, 0, 0, TimeSpan.Zero), TimeZoneInfo.Utc).Year);
+    }
+
     [Fact]
     public void ParsesBasicPattern()
     {

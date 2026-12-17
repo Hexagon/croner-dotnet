@@ -14,6 +14,10 @@ Fixes from croner for JavaScript 11.2.0.
   `GetNextRun()` returns `null` for it. Such a time is now left out (#12).
 - `Swedish` wrote every step ordinal with ":e", so `0 */2 * * *` read "var 2:e timme". Ordinals ending in 1 or 2
   now take ":a" (2:a, 21:a, 22:a), except 11:e and 12:e (#13).
+- A wildcard step in the year field counted from year 1, so `*/2` matched odd years. OCPS 1.2 (section 4.4) requires
+  wildcard year steps to expand from an even lower bound, so they now count from year 0: `*/2` is even years and `*/4`
+  leap years, as in croner for JavaScript. A step larger than the year range throws instead of matching only year 1
+  (#15).
 
 ## 1.1.0 (2026-12-11)
 

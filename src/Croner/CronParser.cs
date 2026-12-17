@@ -245,12 +245,17 @@ internal sealed class CronParser
         bool starDom = FirstListItem(parts[3]) == "*";
         bool starDow = FirstListItem(parts[5]) == "*";
 
-        CronComponent Make(int index, ushort min, ushort max, byte features, ushort offset, bool wrapRanges = false) =>
+        CronComponent Make(int index, ushort min, ushort max, byte features, ushort offset, bool wrapRanges = false,
+            int? stepOrigin = null) =>
             InField(index, written, () =>
             {
                 var c = new CronComponent(min, max, features, offset);
                 c.SetLenientSteps(Options.LenientSteps);
                 c.SetWrapRanges(wrapRanges);
+                if (stepOrigin is int origin)
+                {
+                    c.SetStepOrigin(origin);
+                }
                 c.Parse(parts[index]);
                 return c;
             });
@@ -262,7 +267,8 @@ internal sealed class CronParser
         var months = Make(4, 1, 12, CronBits.None, 0);
         var daysOfWeek = Make(5, 0, 7, CronBits.Last | CronBits.NthAll, (ushort)(Options.QuartzWeekdays ? 1 : 0),
             wrapRanges: Options.QuartzWeekdays); // Quartz wraps SAT-SUN (7-1) and FRI-MON (6-2) around the week
-        var years = Make(6, (ushort)Cron.MinYear, (ushort)Cron.MaxYear, CronBits.None, 0);
+        // Wildcard year steps count from year 0, so */2 is even years (OCPS 1.2 section 4.4)
+        var years = Make(6, (ushort)Cron.MinYear, (ushort)Cron.MaxYear, CronBits.None, 0, stepOrigin: 0);
 
         // 7 is Sunday too, in the standard numbering
         if (!Options.QuartzWeekdays)
