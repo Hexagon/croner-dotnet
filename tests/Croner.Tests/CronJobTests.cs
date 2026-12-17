@@ -345,6 +345,22 @@ public class CronJobTests
     }
 
     [Fact]
+    public void MinimumIntervalWithALongWaitKeepsThePattern()
+    {
+        // Capped waits must not count the interval again from each wakeup, which skipped or stopped runs.
+        var clock = new ManualTime(Utc(2024, 12, 31, 23, 59, 59));
+        var monthly = new List<DateTimeOffset>();
+        var daily = new List<DateTimeOffset>();
+        using var a = new CronJob("0 0 0 1 * *", _ => monthly.Add(clock.GetUtcNow()),
+            InUtc(new CronJobOptions { TimeProvider = clock, MinimumInterval = TimeSpan.FromDays(7) }));
+        using var b = new CronJob("0 0 0 * * *", _ => daily.Add(clock.GetUtcNow()),
+            InUtc(new CronJobOptions { TimeProvider = clock, MinimumInterval = TimeSpan.FromDays(30) }));
+        clock.Advance(Utc(2025, 5, 2) - clock.GetUtcNow());
+        Assert.Equal(new[] { Utc(2025, 1, 1), Utc(2025, 2, 1), Utc(2025, 3, 1), Utc(2025, 4, 1), Utc(2025, 5, 1) }, monthly);
+        Assert.Equal(new[] { Utc(2025, 1, 1), Utc(2025, 1, 31), Utc(2025, 3, 2), Utc(2025, 4, 1), Utc(2025, 5, 1) }, daily);
+    }
+
+    [Fact]
     public void StopPreventsRuns()
     {
         var clock = new ManualTime(Utc(2025, 1, 1));

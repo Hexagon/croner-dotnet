@@ -535,6 +535,14 @@ public sealed class CronJob : IDisposable, IAsyncDisposable
                 target = pending.Value;
             }
 
+            // Without StartAt, a run counted from the previous one is the next run while it is ahead. Counting from
+            // now instead would move it later on every capped wait (croner for JavaScript #510).
+            if (Options.StartAt is null && target > now)
+            {
+                next = target;
+                wait = next - now;
+            }
+
             // A wait longer than MaxDelay is cut short, and the timer then fires before the next run. It must not run
             // the job for a target that has already passed (a run skipped while paused), so it checks against the
             // later of the next run and the run counted from the previous one.
