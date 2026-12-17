@@ -497,7 +497,9 @@ public sealed class CronJob : IDisposable, IAsyncDisposable
 
     private bool PreventOverlap => Options.PreventOverlap || Options.OnSkipped is not null;
 
-    private void ScheduleNext(DateTimeOffset? nowOverride)
+    /// <param name="nowOverride">The time to schedule from, instead of the clock.</param>
+    /// <param name="pending">The time the previous timer waited for, when it fired without running the job.</param>
+    private void ScheduleNext(DateTimeOffset? nowOverride, DateTimeOffset? pending = null)
     {
         lock (_lock)
         {
@@ -526,6 +528,26 @@ public sealed class CronJob : IDisposable, IAsyncDisposable
                 return;
             }
 
+            // After a skipped run (paused or blocked), keep waiting for its replacement across capped waits.
+            // Counting the interval again from each wakeup would keep pushing it into the future.
+            if (target <= now && pending > now)
+            {
+                target = pending.Value;
+            }
+
+            // Without StartAt, a run counted from the previous one is the next run while it is ahead. Counting from
+            // now instead would move it later on every capped wait (croner for JavaScript #510).
+            if (Options.StartAt is null && target > now)
+            {
+                next = target;
+                wait = next - now;
+            }
+
+            // A wait longer than MaxDelay is cut short, and the timer then fires before the next run. It must not run
+            // the job for a target that has already passed (a run skipped while paused), so it checks against the
+            // later of the next run and the run counted from the previous one.
+            DateTimeOffset deadline = target > next ? target : next;
+
             if (wait > MaxDelay)
             {
                 wait = MaxDelay;
@@ -536,7 +558,7 @@ public sealed class CronJob : IDisposable, IAsyncDisposable
             }
 
             _timer?.Dispose();
-            _timer = _time.CreateTimer(_ => CheckTrigger(target), null, wait, Timeout.InfiniteTimeSpan);
+            _timer = _time.CreateTimer(_ => CheckTrigger(deadline), null, wait, Timeout.InfiniteTimeSpan);
         }
     }
 
@@ -584,7 +606,7 @@ public sealed class CronJob : IDisposable, IAsyncDisposable
             ThreadPool.QueueUserWorkItem(_ => onSkipped(this));
         }
 
-        ScheduleNext(shouldRun ? null : now);
+        ScheduleNext(shouldRun ? null : now, target);
     }
 
     private async Task RunScheduled(DateTimeOffset initiation)
@@ -714,7 +736,7 @@ public sealed class CronJob : IDisposable, IAsyncDisposable
         {
             nextRun = once;
             long past = (reference - once).Ticks;
-            if ((startAt is not null && once < startAt - _startAtRounding)
+            if (IsBeforeStartAt(once, startAt)
                 || (_currentRun is not null && once <= _currentRun)
                 || (isEnumerating ? past >= 0 : past > TimeSpan.TicksPerSecond && !Options.RunIfPast))
             {
@@ -733,6 +755,13 @@ public sealed class CronJob : IDisposable, IAsyncDisposable
         return nextRun;
     }
 
+    /// <summary>
+    /// Whether a one-off time is before <paramref name="startAt"/>. A one-off time is an exact instant, so it is
+    /// compared with StartAt as given, before rounding to whole seconds.
+    /// </summary>
+    private bool IsBeforeStartAt(DateTimeOffset once, DateTimeOffset? startAt) =>
+        startAt is not null && once < startAt - _startAtRounding;
+
     private DateTimeOffset? Previous(DateTimeOffset reference, DateTimeOffset? startAt, DateTimeOffset? stopAt)
     {
         if (stopAt is not null && reference > stopAt)
@@ -740,9 +769,10 @@ public sealed class CronJob : IDisposable, IAsyncDisposable
             reference = stopAt.Value;
         }
 
+        // A one-off time before StartAt never runs, see Next
         if (_onceRun is DateTimeOffset once)
         {
-            return once < reference ? once : null;
+            return !IsBeforeStartAt(once, startAt) && once < reference ? once : null;
         }
 
         DateTimeOffset? previous;

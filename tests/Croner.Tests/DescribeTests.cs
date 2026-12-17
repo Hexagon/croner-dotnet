@@ -78,8 +78,16 @@ public class DescribeTests
     [Theory]
     [InlineData("* 0 * * *", "Varje minut under timme 0.")]
     [InlineData("* * 0,12 * * *", "Varje sekund under timme 0 och 12.")]
-    [InlineData("0 0 1 */2 *", "Klockan 00:00, på dag 1, i var 2:e månad.")]
-    [InlineData("0 0 0 1 1 * 2025-2035/2", "Klockan 00:00, på dag 1, i januari, i var 2:e år.")]
+    [InlineData("0 0 1 */2 *", "Klockan 00:00, på dag 1, i var 2:a månad.")]
+    [InlineData("0 0 0 1 1 * 2025-2035/2", "Klockan 00:00, på dag 1, i januari, i var 2:a år.")]
+    // Ordinals ending in 1 or 2 take ":a", except 11 and 12 (croner for JavaScript 11.2)
+    [InlineData("0 */2 * * *", "Vid minut 0, var 2:a timme.")]
+    [InlineData("0 */3 * * *", "Vid minut 0, var 3:e timme.")]
+    [InlineData("*/11 * * * *", "Vid var 11:e minut.")]
+    [InlineData("*/12 * * * *", "Vid var 12:e minut.")]
+    [InlineData("*/21 * * * *", "Vid var 21:a minut.")]
+    [InlineData("*/22 * * * *", "Vid var 22:a minut.")]
+    [InlineData("*/31 * * * * *", "Vid var 31:a sekund.")]
     public void Swedish(string pattern, string expected) =>
         Assert.Equal(expected, Cron.Parse(pattern).Describe(Describing.Swedish.Instance));
 

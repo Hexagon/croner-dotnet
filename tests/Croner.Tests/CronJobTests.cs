@@ -233,6 +233,17 @@ public class CronJobTests
     }
 
     [Fact]
+    public void OneOffBeforeStartAtIsNotAPreviousRun()
+    {
+        // It never runs, so it is not a previous run either (croner for JavaScript 11.2)
+        var job = new CronJob(Utc(2025, 1, 1, 12), options: InUtc(new CronJobOptions { StartAt = Utc(2025, 1, 2) }));
+        Assert.Null(job.GetNextRun(Utc(2024, 12, 1)));
+        Assert.Empty(job.GetPreviousRuns(Utc(2025, 1, 5)));
+        var after = new CronJob(Utc(2025, 1, 3, 12), options: InUtc(new CronJobOptions { StartAt = Utc(2025, 1, 2) }));
+        Assert.Equal(new[] { Utc(2025, 1, 3, 12) }, after.GetPreviousRuns(Utc(2025, 1, 5)));
+    }
+
+    [Fact]
     public void OneOffInThePast()
     {
         var clock = new ManualTime(Utc(2025, 1, 1));
@@ -293,6 +304,60 @@ public class CronJobTests
         Assert.True(job.Resume());
         clock.Advance(TimeSpan.FromSeconds(2));
         Assert.Equal(5, count);
+    }
+
+    [Fact]
+    public void PausedOverARunWithALongWaitDoesNotRunOffPattern()
+    {
+        // Waits longer than about 24.8 days are cut short. After a run skipped while paused, the shortened wait
+        // must not run the job for the skipped run (croner for JavaScript #513).
+        var clock = new ManualTime(Utc(2024, 12, 31, 23, 59, 59));
+        var runs = new List<DateTimeOffset>();
+        using var job = new CronJob("0 0 0 1 * *", _ => runs.Add(clock.GetUtcNow()), InUtc(new CronJobOptions { TimeProvider = clock }));
+        clock.Advance(Utc(2025, 1, 31, 23) - clock.GetUtcNow());
+        Assert.True(job.Pause());
+        clock.Advance(TimeSpan.FromHours(2));
+        Assert.True(job.Resume());
+        clock.Advance(Utc(2025, 3, 2) - clock.GetUtcNow());
+        Assert.Equal(new[] { Utc(2025, 1, 1), Utc(2025, 3, 1) }, runs);
+    }
+
+    [Fact]
+    public void BlockedRunWithALongWaitDoesNotRunOffPattern()
+    {
+        var clock = new ManualTime(Utc(2024, 12, 31, 23, 59, 59));
+        var runs = new List<DateTimeOffset>();
+        var release = new TaskCompletionSource();
+        using var job = new CronJob("0 0 0 1 * *", async _ =>
+        {
+            runs.Add(clock.GetUtcNow());
+            if (runs.Count == 1)
+            {
+                await release.Task;
+            }
+        }, InUtc(new CronJobOptions { TimeProvider = clock, PreventOverlap = true }));
+        // The first run lasts over the run on 1 February, which is skipped
+        clock.Advance(Utc(2025, 2, 1, 1) - clock.GetUtcNow());
+        release.SetResult();
+        Assert.True(SpinWait.SpinUntil(() => !job.IsExecuting, TimeSpan.FromSeconds(5)));
+        clock.Advance(Utc(2025, 3, 2) - clock.GetUtcNow());
+        Assert.Equal(new[] { Utc(2025, 1, 1), Utc(2025, 3, 1) }, runs);
+    }
+
+    [Fact]
+    public void MinimumIntervalWithALongWaitKeepsThePattern()
+    {
+        // Capped waits must not count the interval again from each wakeup, which skipped or stopped runs.
+        var clock = new ManualTime(Utc(2024, 12, 31, 23, 59, 59));
+        var monthly = new List<DateTimeOffset>();
+        var daily = new List<DateTimeOffset>();
+        using var a = new CronJob("0 0 0 1 * *", _ => monthly.Add(clock.GetUtcNow()),
+            InUtc(new CronJobOptions { TimeProvider = clock, MinimumInterval = TimeSpan.FromDays(7) }));
+        using var b = new CronJob("0 0 0 * * *", _ => daily.Add(clock.GetUtcNow()),
+            InUtc(new CronJobOptions { TimeProvider = clock, MinimumInterval = TimeSpan.FromDays(30) }));
+        clock.Advance(Utc(2025, 5, 2) - clock.GetUtcNow());
+        Assert.Equal(new[] { Utc(2025, 1, 1), Utc(2025, 2, 1), Utc(2025, 3, 1), Utc(2025, 4, 1), Utc(2025, 5, 1) }, monthly);
+        Assert.Equal(new[] { Utc(2025, 1, 1), Utc(2025, 1, 31), Utc(2025, 3, 2), Utc(2025, 4, 1), Utc(2025, 5, 1) }, daily);
     }
 
     [Fact]

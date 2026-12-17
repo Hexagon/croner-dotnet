@@ -1,5 +1,30 @@
 # Changelog
 
+## Unreleased
+
+Fixes from croner for JavaScript 11.2.0. The year-step change below moves existing schedules, so release this as a
+minor version.
+
+### Changed
+
+- **Behavior change:** a wildcard step in the year field counted from year 1, so `*/2` matched odd years. OCPS 1.2
+  (section 4.4) requires wildcard year steps to expand from an even lower bound, so they now count from year 0: `*/2`
+  is even years and `*/4` leap years, as in croner for JavaScript. A step larger than the year range throws instead of
+  matching only year 1. To keep odd years, write a range such as `1971-5000/2` (#15).
+
+### Fixed
+
+- A job paused, or blocked by `PreventOverlap`, over a run could run off-pattern when the next run was more
+  than about 24.8 days away: `0 0 0 1 * *` paused over 1 February ran on 25 February at 20:31. Timer waits are
+  capped at `int.MaxValue` milliseconds, and the shortened timer compared against the skipped run. It now waits
+  for the later of the next run and the run counted from the previous one (#11, croner #513). With
+  `MinimumInterval` and no `StartAt`, a job waits for the run counted from the previous one while it is ahead, so
+  capped waits no longer push it later (croner #510).
+- `GetPreviousRuns()` listed the time of a one-off job before `StartAt`, although the job never runs and
+  `GetNextRun()` returns `null` for it. Such a time is now left out (#12).
+- `Swedish` wrote every step ordinal with ":e", so `0 */2 * * *` read "var 2:e timme". Ordinals ending in 1 or 2
+  now take ":a" (2:a, 21:a, 22:a), except 11:e and 12:e (#13).
+
 ## 1.1.0 (2026-12-11)
 
 Fixes and additions from croner for JavaScript 11.1.0 and its unreleased 11.2.0.

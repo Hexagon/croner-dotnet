@@ -45,6 +45,7 @@ public sealed class CronComponent : IEquatable<CronComponent>
     private readonly ushort _inputOffset;
     private bool _lenientSteps;
     private bool _wrapRanges;
+    private int? _stepOrigin;
 
     internal CronComponent(ushort min, ushort max, byte features, ushort inputOffset)
     {
@@ -75,6 +76,31 @@ public sealed class CronComponent : IEquatable<CronComponent>
     /// day-of-week ranges like <c>FRI-MON</c> or <c>SAT-SUN</c> (<c>7-1</c>).
     /// </summary>
     internal void SetWrapRanges(bool wrap) => _wrapRanges = wrap;
+
+    /// <summary>
+    /// Counts wildcard steps from <paramref name="origin"/> instead of the minimum. The year field counts from 0, so
+    /// that <c>*/2</c> is even years and <c>*/4</c> leap years (OCPS 1.2 section 4.4); 0 itself is not a valid year.
+    /// </summary>
+    internal void SetStepOrigin(int origin) => _stepOrigin = origin;
+
+    /// <summary>
+    /// The first value of a wildcard step: the minimum, or with a step origin below it, the first multiple of the step
+    /// from the origin that is in the field.
+    /// </summary>
+    private int WildcardStepStart(int step)
+    {
+        int min = Min + _inputOffset;
+        if (_stepOrigin is not int origin || origin >= min)
+        {
+            return min;
+        }
+        int start = origin + (min - origin + step - 1) / step * step;
+        if (start > Max)
+        {
+            throw new CronException(CronErrorKind.InvalidField, "Step is larger than the field's range.");
+        }
+        return start;
+    }
 
     /// <summary>Whether <c>start-end</c> with <c>start &gt; end</c> wraps around instead of failing.</summary>
     private bool Wraps(int start, int end) =>
@@ -429,7 +455,7 @@ public sealed class CronComponent : IEquatable<CronComponent>
         if (rangePart == "*")
         {
             FromWildcard = true;
-            start = Min + _inputOffset;
+            start = WildcardStepStart(step);
             end = Max;
         }
         else if (rangePart.Contains('-'))
@@ -448,7 +474,7 @@ public sealed class CronComponent : IEquatable<CronComponent>
             {
                 // In sloppy mode, treat /10 as */10
                 FromWildcard = true;
-                start = Min + _inputOffset;
+                start = WildcardStepStart(step);
                 end = Max;
             }
             else
