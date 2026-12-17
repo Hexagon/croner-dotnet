@@ -8,20 +8,27 @@ public sealed class Swedish : ICronLanguage
     /// <summary>The shared instance.</summary>
     public static Swedish Instance { get; } = new();
 
+    /// <summary>
+    /// A Swedish ordinal number, "2:a" or "3:e". Numbers ending in 1 or 2 take ":a" (första, andra), except 11 and
+    /// 12 (elfte, tolfte).
+    /// </summary>
+    private static string Ordinal(int n) =>
+        $"{n}:{((n % 10 == 1 || n % 10 == 2) && n % 100 != 11 && n % 100 != 12 ? "a" : "e")}";
+
     /// <inheritdoc />
     public string EveryMinute => "Varje minut";
     /// <inheritdoc />
     public string EverySecond => "Varje sekund";
     /// <inheritdoc />
-    public string EveryXMinutes(int interval) => $"var {interval}:e minut";
+    public string EveryXMinutes(int interval) => $"var {Ordinal(interval)} minut";
     /// <inheritdoc />
-    public string EveryXSeconds(int interval) => $"var {interval}:e sekund";
+    public string EveryXSeconds(int interval) => $"var {Ordinal(interval)} sekund";
     /// <inheritdoc />
-    public string EveryXHours(int interval) => $"var {interval}:e timme";
+    public string EveryXHours(int interval) => $"var {Ordinal(interval)} timme";
     /// <inheritdoc />
     public string AtTime(string time) => $"Klockan {time}";
     /// <inheritdoc />
-    public string AtTimeAndEveryXSeconds(string time, int interval) => $"Klockan {time}, var {interval}:e sekund";
+    public string AtTimeAndEveryXSeconds(string time, int interval) => $"Klockan {time}, var {Ordinal(interval)} sekund";
     /// <inheritdoc />
     public string AtTimeAtSecond(string time, string second) => $"Klockan {time}, på sekund {second}";
     /// <inheritdoc />
@@ -92,9 +99,9 @@ public sealed class Swedish : ICronLanguage
     /// <inheritdoc />
     public string PastHourPhrase(string s) => $"timme {s}";
     /// <inheritdoc />
-    public string EveryXMonths(int interval) => $"var {interval}:e månad";
+    public string EveryXMonths(int interval) => $"var {Ordinal(interval)} månad";
     /// <inheritdoc />
-    public string EveryXYears(int interval) => $"var {interval}:e år";
+    public string EveryXYears(int interval) => $"var {Ordinal(interval)} år";
 
     /// <inheritdoc />
     public string TheLastWorkingDayOfTheMonth => "sista vardagen i månaden";
