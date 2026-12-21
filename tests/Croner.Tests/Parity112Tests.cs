@@ -311,6 +311,48 @@ public class Parity112Tests
     }
 
     [Fact]
+    public void NextRunsFromATimeAfterStartAtStayOnTheStartAtGrid()
+    {
+        // croner #527, #534: the job runs at 01:00, 03:00, 05:00 and so on Stockholm time, so searching from 02:00
+        // gives 03:00, not 02:00 plus the interval
+        var job = new CronJob("0 * * * *", new CronJobOptions
+        {
+            TimeZone = Tz("Europe/Stockholm"),
+            MinimumInterval = TimeSpan.FromHours(2),
+            StartAt = new DateTimeOffset(2026, 6, 1, 1, 0, 0, TimeSpan.FromHours(2)),
+        });
+        Assert.Equal(new[] { Utc(2026, 6, 1, 1), Utc(2026, 6, 1, 3), Utc(2026, 6, 1, 5) }, job.GetNextRuns(Utc(2026, 6, 1)).Take(3));
+        Assert.Equal(Utc(2026, 6, 1, 1), job.GetNextRun(Utc(2026, 6, 1)));
+        Assert.Equal(TimeSpan.FromHours(1), job.GetTimeToNextRun(Utc(2026, 6, 1)));
+
+        // Searching from before startAt gives the same grid
+        Assert.Equal(new[] { Utc(2026, 5, 31, 23), Utc(2026, 6, 1, 1), Utc(2026, 6, 1, 3) }, job.GetNextRuns(Utc(2026, 5, 31, 20)).Take(3));
+    }
+
+    [Fact]
+    public async Task NextRunCountsTheIntervalFromTheLastRun()
+    {
+        // croner #542
+        var start = Utc(2026, 3, 7, 12);
+        var clock = new ManualTime(start);
+        var job = new CronJob("* * * * * *", new CronJobOptions { TimeZone = TimeZoneInfo.Utc, MinimumInterval = TimeSpan.FromSeconds(5), TimeProvider = clock });
+        await job.TriggerAsync();
+
+        // The run is at 12:00:05, five seconds after the last one, wherever in between we ask
+        foreach (int elapsed in new[] { 0, 2, 4 })
+        {
+            clock.Set(start.AddSeconds(elapsed));
+            Assert.Equal(start.AddSeconds(5), job.GetNextRun());
+            Assert.Equal(TimeSpan.FromSeconds(5 - elapsed), job.GetTimeToNextRun());
+            Assert.Equal(job.GetNextRun(), job.GetNextRuns().First());
+        }
+
+        // Once that time has passed, as when the job is paused, the interval counts from now, as the scheduler does
+        clock.Set(start.AddSeconds(12));
+        Assert.Equal(start.AddSeconds(17), job.GetNextRun());
+    }
+
+    [Fact]
     public void IntervalWithAPastStartAtGivesTheSameRunsAsANewJob()
     {
         var zone = Tz("America/New_York");

@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- With `MinimumInterval` and `StartAt`, `GetNextRun()`, `GetNextRuns()` and `GetTimeToNextRun()` from a given time
+  counted the interval from that time, and could give times the job never runs at: with runs at 01:00, 03:00 and
+  05:00, `GetNextRun()` from 02:00 gave 04:00. They now count from the last run on the `StartAt` grid at or before
+  that time, as the scheduler does, and give 03:00. Without `StartAt` nothing changes (croner #527, #534).
+- With `MinimumInterval` and no `StartAt`, `GetNextRun()`, `GetNextRuns()` and `GetTimeToNextRun()` without a time
+  counted the interval from now instead of from the last run, so on a running job they gave a later time than the
+  job runs at: with a 5 second interval and a run at 12:00:00, `GetNextRun()` at 12:00:02 gave 12:00:07 while the job
+  ran at 12:00:05. They now count from the last run, as the scheduler does. Once that run has passed, as when paused,
+  they count from now (croner #542).
+
 ## 1.2.0 (2026-12-17)
 
 Fixes from croner for JavaScript 11.2.0. The year-step change below moves existing schedules.

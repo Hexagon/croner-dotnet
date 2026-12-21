@@ -281,7 +281,7 @@ public sealed class CronJob : IDisposable, IAsyncDisposable
     {
         lock (_lock)
         {
-            return NextTarget(from, Now());
+            return NextTarget(from, Now(), from is not null);
         }
     }
 
@@ -300,12 +300,13 @@ public sealed class CronJob : IDisposable, IAsyncDisposable
             now = Now();
             cursor = from ?? _currentRun;
         }
+        bool fromStart = from is not null;
         while (remaining-- > 0)
         {
             DateTimeOffset? next;
             lock (_lock)
             {
-                next = NextTarget(cursor, now);
+                next = NextTarget(cursor, now, fromStart);
             }
             if (next is null)
             {
@@ -313,6 +314,8 @@ public sealed class CronJob : IDisposable, IAsyncDisposable
             }
             yield return next.Value;
             cursor = next;
+            // Only the given start time is a start time, the runs after it are previous runs
+            fromStart = false;
         }
     }
 
@@ -350,7 +353,7 @@ public sealed class CronJob : IDisposable, IAsyncDisposable
         lock (_lock)
         {
             DateTimeOffset now = Now();
-            return NextTarget(from, now) is DateTimeOffset next ? next - (from ?? now) : null;
+            return NextTarget(from, now, from is not null) is DateTimeOffset next ? next - (from ?? now) : null;
         }
     }
 
@@ -700,15 +703,16 @@ public sealed class CronJob : IDisposable, IAsyncDisposable
 
     /// <summary>
     /// The next run after <paramref name="reference"/> (default now). The reference, startAt and stopAt are all
-    /// compared with the actual run time, <see cref="CronJobOptions.DayOffset"/> included.
+    /// compared with the actual run time, <see cref="CronJobOptions.DayOffset"/> included. <paramref name="fromStart"/>
+    /// says that <paramref name="reference"/> is a start time given by the caller, not a previous run.
     /// </summary>
-    private DateTimeOffset? NextTarget(DateTimeOffset? reference, DateTimeOffset now) =>
-        Next(reference is DateTimeOffset r ? _zone.ToZone(r) : null, now, _startAt, _stopAt);
+    private DateTimeOffset? NextTarget(DateTimeOffset? reference, DateTimeOffset now, bool fromStart = false) =>
+        Next(reference is DateTimeOffset r ? _zone.ToZone(r) : null, now, _startAt, _stopAt, fromStart);
 
     private DateTimeOffset? PreviousTarget(DateTimeOffset? reference, DateTimeOffset now) =>
         Previous(_zone.ToZone(reference ?? now), _startAt, _stopAt);
 
-    private DateTimeOffset? Next(DateTimeOffset? previousRun, DateTimeOffset now, DateTimeOffset? startAt, DateTimeOffset? stopAt)
+    private DateTimeOffset? Next(DateTimeOffset? previousRun, DateTimeOffset now, DateTimeOffset? startAt, DateTimeOffset? stopAt, bool fromStart)
     {
         bool isEnumerating = previousRun is not null;
         bool hasPreviousRun = previousRun is not null || _currentRun is not null;
@@ -719,6 +723,35 @@ public sealed class CronJob : IDisposable, IAsyncDisposable
         {
             previousRun = CalculatePreviousRun(startAt.Value, now);
             hasPreviousRun = previousRun is not null;
+        }
+        else if (fromStart && previousRun is DateTimeOffset start && startAt is not null
+            && Options.MinimumInterval > TimeSpan.Zero && _onceRun is null)
+        {
+            // A start time is not a run: with startAt, the runs sit on the grid counted from startAt, so count the
+            // interval from the last of them at or before the start time, as the scheduler does (croner #534).
+            if (start >= startAt)
+            {
+                if (CalculatePreviousRun(startAt.Value, start) is DateTimeOffset lastRun)
+                {
+                    previousRun = lastRun;
+                    hasPreviousRun = true;
+                }
+                else
+                {
+                    // The first run is still ahead, so the interval does not delay it
+                    hasPreviousRun = false;
+                }
+            }
+        }
+        else if (previousRun is null && Options.MinimumInterval > TimeSpan.Zero && _currentRun is DateTimeOffset lastRun
+            && _onceRun is null)
+        {
+            // Without a start time, the interval counts from the last run, as the scheduler does. If the run after it
+            // has passed, as when paused, the scheduler counts from now instead (croner #542).
+            if (lastRun <= now && FindNext(lastRun, true) is DateTimeOffset fromLastRun && fromLastRun > now)
+            {
+                previousRun = lastRun;
+            }
         }
 
         DateTimeOffset reference = previousRun ?? now;
