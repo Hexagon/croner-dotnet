@@ -13,6 +13,9 @@
   with a 5 second interval and a run at 12:00:00, `GetNextRun()` at 12:00:02 gave 12:00:07 while the job ran at
   12:00:05, and `GetNextRuns()` gave 12:00:05. They now count from the last run, as the scheduler does. Once that run has passed, as when paused,
   they count from now (croner #542).
+- `GetNextRuns()` without a time started from the last run instead of from now, so after a pause or a long run with
+  `PreventOverlap` it listed times that had already passed: a job that runs every minute and last ran at 12:00 gave 12:01,
+  12:02 and 12:03 at 12:30, while `GetNextRun()` gave 12:31. It now starts from now, like `GetNextRun()` (croner #543).
 
 ## 1.2.0 (2026-12-17)
 

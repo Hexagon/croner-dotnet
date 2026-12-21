@@ -352,6 +352,25 @@ public class Parity112Tests
         Assert.Equal(start.AddSeconds(17), job.GetNextRun());
     }
 
+    [Theory]
+    [InlineData(0)]
+    [InlineData(120)]
+    public async Task NextRunsWithoutATimeStartsFromNow(int intervalSeconds)
+    {
+        // croner #543
+        var start = Utc(2026, 3, 7, 12);
+        var clock = new ManualTime(start);
+        var job = new CronJob("0 * * * * *", new CronJobOptions { TimeZone = TimeZoneInfo.Utc, MinimumInterval = TimeSpan.FromSeconds(intervalSeconds), TimeProvider = clock });
+        await job.TriggerAsync();
+
+        // The last run was half an hour ago, as when the job has been paused
+        clock.Set(start.AddMinutes(30).AddSeconds(20));
+        var runs = job.GetNextRuns().Take(3).ToArray();
+        Assert.Equal(job.GetNextRun(), runs[0]);
+        Assert.True(runs[0] > clock.GetUtcNow());
+        Assert.Equal(runs[0].AddMinutes(intervalSeconds == 0 ? 1 : 2), runs[1]);
+    }
+
     [Fact]
     public void IntervalWithAPastStartAtGivesTheSameRunsAsANewJob()
     {
