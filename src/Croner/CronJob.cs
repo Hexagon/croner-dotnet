@@ -286,7 +286,7 @@ public sealed class CronJob : IDisposable, IAsyncDisposable
     }
 
     /// <summary>
-    /// Lazily enumerates the runs after <paramref name="from"/> (default: the current run, or now), respecting
+    /// Lazily enumerates the runs after <paramref name="from"/> (default: now, as <see cref="GetNextRun"/>), respecting
     /// <see cref="CronJobOptions.MaxRuns"/>, <see cref="CronJobOptions.StopAt"/> and the other options.
     /// </summary>
     public IEnumerable<DateTimeOffset> GetNextRuns(DateTimeOffset? from = null)
@@ -298,7 +298,8 @@ public sealed class CronJob : IDisposable, IAsyncDisposable
         {
             remaining = _maxRuns ?? int.MaxValue;
             now = Now();
-            cursor = from ?? _currentRun;
+            // Without a time, start from now like GetNextRun(), which counts the interval from the last run
+            cursor = from;
         }
         bool fromStart = from is not null;
         while (remaining-- > 0)
