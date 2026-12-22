@@ -34,6 +34,8 @@ public sealed class CronJob : IDisposable, IAsyncDisposable
     private readonly DateTimeOffset? _startAt;
     private readonly DateTimeOffset? _stopAt;
     private readonly TimeSpan _startAtRounding;
+    // How far StopAt was moved up to a whole second.
+    private readonly TimeSpan _stopAtRounding;
     private readonly DateTimeOffset? _once;
     // When the one-off job runs: _once, moved DayOffset calendar days.
     private readonly DateTimeOffset? _onceRun;
@@ -158,6 +160,7 @@ public sealed class CronJob : IDisposable, IAsyncDisposable
         if (Options.StopAt is DateTimeOffset stopAt)
         {
             _stopAt = RoundUpToSecond(stopAt);
+            _stopAtRounding = _stopAt.Value - stopAt;
         }
 
         _maxRuns = Options.MaxRuns;
@@ -758,8 +761,9 @@ public sealed class CronJob : IDisposable, IAsyncDisposable
         DateTimeOffset reference = previousRun ?? now;
 
         // The search never starts before startAt, and a run before startAt does not count, so the interval does
-        // not delay the first run.
-        if (startAt is not null && reference < startAt)
+        // not delay the first run. Only pattern searches need the rounded startAt: a one-off time can be earlier in
+        // that same second, so moving the reference back would return it again.
+        if (startAt is not null && _onceRun is null && reference < startAt)
         {
             reference = startAt.Value.AddSeconds(-1);
             hasPreviousRun = false;
@@ -771,6 +775,7 @@ public sealed class CronJob : IDisposable, IAsyncDisposable
             nextRun = once;
             long past = (reference - once).Ticks;
             if (IsBeforeStartAt(once, startAt)
+                || IsAtOrAfterStopAt(once, stopAt)
                 || (_currentRun is not null && once <= _currentRun)
                 || (isEnumerating ? past >= 0 : past > TimeSpan.TicksPerSecond && !Options.RunIfPast))
             {
@@ -796,6 +801,13 @@ public sealed class CronJob : IDisposable, IAsyncDisposable
     private bool IsBeforeStartAt(DateTimeOffset once, DateTimeOffset? startAt) =>
         startAt is not null && once < startAt - _startAtRounding;
 
+    /// <summary>
+    /// Whether a one-off time is at or after <paramref name="stopAt"/>, compared with StopAt as given, before
+    /// rounding to whole seconds.
+    /// </summary>
+    private bool IsAtOrAfterStopAt(DateTimeOffset once, DateTimeOffset? stopAt) =>
+        stopAt is not null && once >= stopAt - _stopAtRounding;
+
     private DateTimeOffset? Previous(DateTimeOffset reference, DateTimeOffset? startAt, DateTimeOffset? stopAt)
     {
         if (stopAt is not null && reference > stopAt)
@@ -806,7 +818,7 @@ public sealed class CronJob : IDisposable, IAsyncDisposable
         // A one-off time before StartAt never runs, see Next
         if (_onceRun is DateTimeOffset once)
         {
-            return !IsBeforeStartAt(once, startAt) && once < reference ? once : null;
+            return !IsBeforeStartAt(once, startAt) && !IsAtOrAfterStopAt(once, stopAt) && once < reference ? once : null;
         }
 
         DateTimeOffset? previous;
