@@ -10,6 +10,16 @@ public class DescribeTests
     [Theory]
     [InlineData("* * * * *", "Every minute.")]
     [InlineData("*/15 * * * *", "At every 15 minutes.")]
+    // A step that does not divide its field is not a constant interval: */21 minutes runs at 0, 21 and 42, and
+    // the gap from :42 to the next :00 is 18 minutes (croner for JavaScript #529)
+    [InlineData("*/21 * * * *", "At minute 0, 21, and 42 past every hour.")]
+    [InlineData("*/59 * * * *", "At minute 0 and 59 past every hour.")]
+    [InlineData("*/7 * * * * *", "At second 0, 7, 14, 21, 28, 35, 42, 49, and 56.")]
+    [InlineData("0 */5 * * *", "At minute 0, of hour 0, 5, 10, 15, and 20.")]
+    [InlineData("0 0 1 */5 *", "At 00:00, on day 1, in January, June, and November.")]
+    [InlineData("0 0 1 */11 *", "At 00:00, on day 1, in January and December.")]
+    [InlineData("0 */6 * * *", "At minute 0, of every 6 hours.")]
+    [InlineData("0 0 1 */3 *", "At 00:00, on day 1, in every 3 months.")]
     [InlineData("0 * * * *", "At minute 0 past every hour.")]
     [InlineData("0 14 * * *", "At 14:00.")]
     [InlineData("2,4,6 * * * *", "At minute 2, 4, and 6 past every hour.")]
@@ -83,11 +93,15 @@ public class DescribeTests
     // Ordinals ending in 1 or 2 take ":a", except 11 and 12 (croner for JavaScript 11.2)
     [InlineData("0 */2 * * *", "Vid minut 0, var 2:a timme.")]
     [InlineData("0 */3 * * *", "Vid minut 0, var 3:e timme.")]
-    [InlineData("*/11 * * * *", "Vid var 11:e minut.")]
     [InlineData("*/12 * * * *", "Vid var 12:e minut.")]
-    [InlineData("*/21 * * * *", "Vid var 21:a minut.")]
-    [InlineData("*/22 * * * *", "Vid var 22:a minut.")]
-    [InlineData("*/31 * * * * *", "Vid var 31:a sekund.")]
+    [InlineData("*/30 * * * * *", "Vid var 30:e sekund.")]
+    // Steps that do not divide minutes or seconds list their values, so the ordinals 11, 21, 22 and 31 are
+    // checked on years, which do not wrap
+    [InlineData("0 0 0 1 1 * */11", "Klockan 00:00, på dag 1, i januari, i var 11:e år.")]
+    [InlineData("0 0 0 1 1 * */21", "Klockan 00:00, på dag 1, i januari, i var 21:a år.")]
+    [InlineData("0 0 0 1 1 * */22", "Klockan 00:00, på dag 1, i januari, i var 22:a år.")]
+    [InlineData("0 0 0 1 1 * */31", "Klockan 00:00, på dag 1, i januari, i var 31:a år.")]
+    [InlineData("*/21 * * * *", "Vid minut 0, 21 och 42 över varje heltimme.")]
     public void Swedish(string pattern, string expected) =>
         Assert.Equal(expected, Cron.Parse(pattern).Describe(Describing.Swedish.Instance));
 

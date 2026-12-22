@@ -14,6 +14,51 @@ public class CronJobTests
 
     private static CronJobOptions InUtc(CronJobOptions? o = null) => (o ?? new CronJobOptions()) with { UtcOffset = TimeSpan.Zero };
 
+    // Ported from croner for JavaScript #547: the search was moved back to the rounded StartAt, before the run.
+    [Theory]
+    [InlineData(300)]
+    [InlineData(700)]
+    public void OneOffTimeInTheSameSecondAsStartAtIsReturnedOnlyOnce(int ms)
+    {
+        var once = Utc(2026, 6, 10, 12, 0, 0, ms);
+        var job = new CronJob(once, InUtc(new CronJobOptions { StartAt = Utc(2026, 6, 10, 12, 0, 0, 300), StartPaused = true }));
+        var before = once.AddMilliseconds(-1);
+        var after = once.AddMilliseconds(1);
+
+        Assert.Equal(TimeSpan.FromMilliseconds(1), job.GetTimeToNextRun(before));
+        Assert.Null(job.GetNextRun(once));
+        Assert.Null(job.GetTimeToNextRun(after));
+        Assert.Equal(new[] { once }, job.GetNextRuns(before).Take(3));
+        Assert.Equal(new[] { once }, job.GetPreviousRuns(after).Take(3));
+    }
+
+    // Ported from croner for JavaScript #541: StopAt is exclusive, also within its second.
+    [Theory]
+    [InlineData(0)]
+    [InlineData(60)]
+    public void OneOffTimeInTheSameSecondAsStopAtRunsOnlyBeforeStopAt(int offsetMinutes)
+    {
+        var options = new CronJobOptions
+        {
+            UtcOffset = TimeSpan.FromMinutes(offsetMinutes),
+            StopAt = Utc(2026, 6, 10, 12, 0, 0, 300),
+            StartPaused = true,
+        };
+        var reference = Utc(2026, 6, 10);
+        var after = Utc(2026, 6, 11);
+
+        var before = new CronJob(Utc(2026, 6, 10, 12, 0, 0, 299), options);
+        Assert.Equal(Utc(2026, 6, 10, 12, 0, 0, 299), before.GetNextRun(reference));
+        Assert.Single(before.GetPreviousRuns(after).Take(2));
+        foreach (int ms in new[] { 300, 700 })
+        {
+            var stopped = new CronJob(Utc(2026, 6, 10, 12, 0, 0, ms), options);
+            Assert.Null(stopped.GetNextRun(reference));
+            Assert.Empty(stopped.GetPreviousRuns(after).Take(2));
+            Assert.Empty(stopped.GetNextRuns(reference).Take(3));
+        }
+    }
+
     // Ported from croner for JavaScript 11.0.1: a run earlier in the same second as the reference counts.
     [Fact]
     public void PreviousRunsIncludeARunEarlierInTheSameSecond()

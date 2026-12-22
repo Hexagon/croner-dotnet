@@ -16,6 +16,16 @@
 - `GetNextRuns()` without a time started from the last run instead of from now, so after a pause or a long run with
   `PreventOverlap` it listed times that had already passed: a job that runs every minute and last ran at 12:00 gave 12:01,
   12:02 and 12:03 at 12:30, while `GetNextRun()` gave 12:31. It now starts from now, like `GetNextRun()` (croner #543).
+- A one-off time in the same second as a `StartAt` with a fraction of a second could be returned repeatedly by
+  `GetNextRuns()`: with `StartAt` at 12:00:00.300, a job for 12:00:00.700 gave that time over and over.
+  `GetNextRun()` and `GetTimeToNextRun()` now also return `null` for a time at or after it (croner #547).
+- A one-off time later in the same second as `StopAt` still ran, although `StopAt` is exclusive: with `StopAt` at
+  12:00:00.300, a job for 12:00:00.700 was returned by `GetNextRun()` and `GetPreviousRuns()` and ran. A one-off
+  time is now compared with `StopAt` as given, as it already is with `StartAt` (croner #541).
+- `Describe()` called a step that does not divide its field a constant interval: `*/21` minutes was "At every 21
+  minutes." although the job runs at minutes 0, 21 and 42, so the gap from :42 to the next :00 is 18 minutes. Such
+  steps for seconds, minutes, hours and months now list the values, "At minute 0, 21, and 42 past every hour." Year
+  steps are unchanged (croner #529, as croner-rust).
 
 ## 1.2.0 (2026-12-17)
 

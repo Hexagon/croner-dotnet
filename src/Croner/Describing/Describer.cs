@@ -51,11 +51,13 @@ internal static class Describer
     /// <summary>
     /// Whether the values of a component are exactly those of <c>*/step</c>, so it can be described as
     /// "every step". <c>0-10/2</c> and <c>*/15,7</c> also have a step but other values, so they are
-    /// described by their values.
+    /// described by their values. Seconds, minutes, hours and months wrap around to their start, so a step is
+    /// only "every step" when it divides the field: <c>*/21</c> minutes runs at 0, 21 and 42, and the gap from 42
+    /// to the next 0 is 18 minutes, so its values are listed. Years are described separately.
     /// </summary>
     private static bool IsEveryStep(CronComponent c, List<int> vals)
     {
-        if (c.Step <= 1)
+        if (c.Step <= 1 || (c.Max - c.Min + 1) % c.Step != 0)
         {
             return false;
         }
