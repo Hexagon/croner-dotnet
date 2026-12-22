@@ -1,6 +1,10 @@
 # Changelog
 
-## Unreleased
+## 1.2.1 (2026-12-22)
+
+Fixes from croner for JavaScript 11.2.1-dev: `MinimumInterval` with and without `StartAt`, `GetNextRuns()` after a
+pause, one-off times in the same second as `StartAt` or `StopAt`, and `Describe()` for steps that do not divide
+their field.
 
 ### Fixed
 
