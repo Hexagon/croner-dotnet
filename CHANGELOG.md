@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- With `MinimumInterval`, a run started by `TriggerAsync()` did not delay the next scheduled run, so the two could
+  be closer than the interval: with a 10 second interval and a `TriggerAsync()` 7 seconds after a run, the next run
+  came 3 seconds later, while `GetNextRun()` said 10. Unlike croner for JavaScript, where only a run less than 30
+  seconds away was affected, this held for any interval shorter than about 24.8 days: with a 60 second interval,
+  the next run came 53 seconds after the manual one. The interval now counts from the manual run (croner #551).
+
 ## 1.2.1 (2026-12-22)
 
 Fixes from croner for JavaScript 11.2.1-dev: `MinimumInterval` with and without `StartAt`, `GetNextRuns()` after a

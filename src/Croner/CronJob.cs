@@ -424,7 +424,21 @@ public sealed class CronJob : IDisposable, IAsyncDisposable
     /// to the returned task.
     /// </summary>
     /// <param name="cancellationToken">Cancels the token passed to the callback, together with stopping the job.</param>
-    public Task TriggerAsync(CancellationToken cancellationToken = default) => TrackRun(Now(), cancellationToken);
+    public Task TriggerAsync(CancellationToken cancellationToken = default)
+    {
+        Task run = TrackRun(Now(), cancellationToken);
+        // The interval counts from this run too, so move a waiting run that would come too early (croner #551)
+        bool reschedule;
+        lock (_lock)
+        {
+            reschedule = Options.MinimumInterval > TimeSpan.Zero && _timer is not null;
+        }
+        if (reschedule)
+        {
+            ScheduleNext(null);
+        }
+        return run;
+    }
 
     /// <summary>
     /// Stops the job for good. Running callbacks see their cancellation token cancelled, but are not waited for;
