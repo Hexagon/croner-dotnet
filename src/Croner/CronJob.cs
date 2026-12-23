@@ -325,7 +325,9 @@ public sealed class CronJob : IDisposable, IAsyncDisposable
 
     /// <summary>
     /// Lazily enumerates the runs before <paramref name="before"/> (default: now), most recent first,
-    /// respecting <see cref="CronJobOptions.StartAt"/> and the other options.
+    /// respecting <see cref="CronJobOptions.StartAt"/> and the other options. With
+    /// <see cref="CronJobOptions.MinimumInterval"/> and <see cref="CronJobOptions.StartAt"/>, the runs are counted
+    /// from StartAt, as the scheduler does.
     /// </summary>
     public IEnumerable<DateTimeOffset> GetPreviousRuns(DateTimeOffset? before = null)
     {
@@ -333,6 +335,14 @@ public sealed class CronJob : IDisposable, IAsyncDisposable
         lock (_lock)
         {
             now = Now();
+        }
+        if (_startAt is DateTimeOffset startAt && Options.MinimumInterval > TimeSpan.Zero && _onceRun is null)
+        {
+            foreach (DateTimeOffset run in PreviousIntervalRuns(before ?? now, startAt))
+            {
+                yield return run;
+            }
+            yield break;
         }
         DateTimeOffset? cursor = before;
         while (true)
@@ -909,6 +919,77 @@ public sealed class CronJob : IDisposable, IAsyncDisposable
         }
         _lastIntervalRun = previous;
         return previous;
+    }
+
+    /// <summary>
+    /// The runs before <paramref name="end"/> with StartAt and MinimumInterval, most recent first. Which times those
+    /// are depends on the runs before them, so they are walked forward from StartAt, as the scheduler does, rather
+    /// than back from <paramref name="end"/> (croner #550). They are found in batches that double in size, each
+    /// ending at the earliest run of the batch before.
+    /// </summary>
+    private IEnumerable<DateTimeOffset> PreviousIntervalRuns(DateTimeOffset end, DateTimeOffset startAt)
+    {
+        int count = 16;
+        while (true)
+        {
+            List<DateTimeOffset> batch;
+            bool all;
+            lock (_lock)
+            {
+                (batch, all) = IntervalRunsBefore(end, startAt, count);
+            }
+            for (int i = batch.Count - 1; i >= 0; i--)
+            {
+                yield return batch[i];
+            }
+            if (all)
+            {
+                yield break;
+            }
+            end = batch[0];
+            count = Math.Min(count * 2, 1 << 20);
+        }
+    }
+
+    /// <summary>
+    /// The last <paramref name="count"/> runs before <paramref name="end"/>, oldest first, and whether they are all
+    /// the runs before it. The walk starts from the last run at or before end - count * MinimumInterval, and further
+    /// back if that gives fewer runs, so that <see cref="CalculatePreviousRun"/> can continue from its last run.
+    /// </summary>
+    private (List<DateTimeOffset> Runs, bool All) IntervalRunsBefore(DateTimeOffset end, DateTimeOffset startAt, int count)
+    {
+        if (_stopAt is DateTimeOffset stopAt && end > stopAt)
+        {
+            end = stopAt;
+        }
+        // startAt is not a run unless the pattern matches it, so start from the first match.
+        if (FindNext(startAt.AddSeconds(-1), false) is not DateTimeOffset first || first >= end)
+        {
+            return ([], true);
+        }
+
+        TimeSpan range = end - first;
+        // Runs are at least one interval apart, so count runs take at least this long
+        TimeSpan span = range.Ticks / count < Options.MinimumInterval.Ticks ? range : Options.MinimumInterval * count;
+        while (true)
+        {
+            DateTimeOffset? run = span < range ? CalculatePreviousRun(startAt, end - span) : null;
+            var runs = new Queue<DateTimeOffset>();
+            for (DateTimeOffset? current = run ?? first; current is DateTimeOffset c && c < end; current = FindNext(c, true))
+            {
+                runs.Enqueue(c);
+                if (runs.Count > count)
+                {
+                    runs.Dequeue();
+                }
+            }
+            bool all = runs.Count == 0 || runs.Peek() == first;
+            if (all || runs.Count == count || span >= range)
+            {
+                return (runs.ToList(), all);
+            }
+            span = span.Ticks > range.Ticks / 2 ? range : span * 2;
+        }
     }
 
     private static DateTimeOffset TruncateToSecond(DateTimeOffset value) =>
