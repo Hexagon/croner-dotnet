@@ -14,6 +14,47 @@ public class CronJobTests
 
     private static CronJobOptions InUtc(CronJobOptions? o = null) => (o ?? new CronJobOptions()) with { UtcOffset = TimeSpan.Zero };
 
+    // Ported from croner for JavaScript #550: the runs are at 01:00, 03:00, 05:00 and 07:00, not two hours back
+    // from the reference.
+    [Fact]
+    public void PreviousRunsWithIntervalAndStartAtCountFromStartAt()
+    {
+        var options = InUtc(new CronJobOptions { MinimumInterval = TimeSpan.FromHours(2), StartAt = Utc(2026, 1, 1, 1) });
+        var job = new CronJob("0 * * * *", options);
+        var expected = new[] { Utc(2026, 1, 1, 7), Utc(2026, 1, 1, 5), Utc(2026, 1, 1, 3) };
+        Assert.Equal(expected, job.GetPreviousRuns(Utc(2026, 1, 1, 8, 30)).Take(3));
+        Assert.Equal(expected, job.GetPreviousRuns(Utc(2026, 1, 1, 7, 30)).Take(3));
+        // A run earlier in the same second is included, a run at the reference is not
+        Assert.Equal(Utc(2026, 1, 1, 7), job.GetPreviousRuns(Utc(2026, 1, 1, 7, 0, 0, 500)).First());
+        Assert.Equal(Utc(2026, 1, 1, 5), job.GetPreviousRuns(Utc(2026, 1, 1, 7)).First());
+        Assert.Equal(new[] { Utc(2026, 1, 1, 3), Utc(2026, 1, 1, 1) }, job.GetPreviousRuns(Utc(2026, 1, 1, 4)));
+        Assert.Empty(job.GetPreviousRuns(Utc(2026, 1, 1, 1)));
+        var stopped = new CronJob("0 * * * *", options with { StopAt = Utc(2026, 1, 1, 5) });
+        Assert.Equal(new[] { Utc(2026, 1, 1, 3), Utc(2026, 1, 1, 1) }, stopped.GetPreviousRuns(Utc(2026, 1, 1, 8, 30)));
+    }
+
+    // Across DST changes, in several batches, and after GetNextRun has cached a later run: the same runs as
+    // enumerating forward from StartAt.
+    [Theory]
+    [InlineData("*/5 * * * *", 420, "Europe/Stockholm")]
+    [InlineData("0 0 */2 * * *", 10801, "America/New_York")]
+    [InlineData("30 9-17 * * 1-5", 5400, "Australia/Lord_Howe")]
+    [InlineData("0 0 1,15 * *", 90000, "UTC")]
+    public void PreviousRunsWithIntervalAreTheRunsFromStartAt(string pattern, int interval, string zone)
+    {
+        var options = new CronJobOptions
+        {
+            TimeZone = Tz(zone), MinimumInterval = TimeSpan.FromSeconds(interval), StartAt = Utc(2026, 2, 20),
+        };
+        var end = Utc(2026, 4, 20);
+        var runs = new CronJob(pattern, options).GetNextRuns(Utc(2026, 2, 19, 23, 59, 59))
+            .TakeWhile(r => r < end).Reverse().ToList();
+        var job = new CronJob(pattern, options);
+        Assert.NotNull(job.GetNextRun(end));
+        Assert.Equal(runs.Take(25), job.GetPreviousRuns(end).Take(25));
+        Assert.Equal(runs, new CronJob(pattern, options).GetPreviousRuns(end));
+    }
+
     // Ported from croner for JavaScript #547: the search was moved back to the rounded StartAt, before the run.
     [Theory]
     [InlineData(300)]

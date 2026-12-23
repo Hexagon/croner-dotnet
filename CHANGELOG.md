@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- With `MinimumInterval` and `StartAt`, `GetPreviousRuns()` counted the interval back from the given time and
+  returned times the job never ran at: with runs at 01:00, 03:00, 05:00 and 07:00, it gave 06:00, 04:00 and 02:00
+  from 08:30, and left out 07:00 from 07:30. It now returns the runs counted from `StartAt`, as `GetNextRun()` and
+  the scheduler do (croner for JavaScript #550). Without `StartAt` nothing changes.
+
 ## 1.2.2 (2026-12-23)
 
 Fixes `TriggerAsync()` with `MinimumInterval` (croner for JavaScript 11.2.1-dev.3).
