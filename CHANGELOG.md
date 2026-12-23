@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 1.2.2 (2026-12-23)
+
+Fixes `TriggerAsync()` with `MinimumInterval` (croner for JavaScript 11.2.1-dev.3).
 
 ### Fixed
 
