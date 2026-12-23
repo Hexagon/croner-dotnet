@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 1.2.3 (2026-12-23)
+
+Fixes `GetPreviousRuns()` with `StartAt` and `MinimumInterval` (croner for JavaScript 11.2.1-dev).
 
 ### Fixed
 
