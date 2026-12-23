@@ -329,6 +329,34 @@ public class Parity112Tests
         Assert.Equal(new[] { Utc(2026, 5, 31, 23), Utc(2026, 6, 1, 1), Utc(2026, 6, 1, 3) }, job.GetNextRuns(Utc(2026, 5, 31, 20)).Take(3));
     }
 
+    [Theory]
+    [InlineData(10, null, new[] { 1, 8, 18, 28 })]
+    [InlineData(10, 1, new[] { 1, 8, 21, 31 })]
+    [InlineData(60, null, new[] { 1, 8, 68, 128 })]
+    public async Task TheIntervalCountsFromAManualTrigger(int intervalSeconds, int? startAtSecond, int[] expected)
+    {
+        // croner #551: a run by TriggerAsync() moves a waiting run that would come less than the interval after it
+        var start = Utc(2025, 1, 1);
+        var clock = new ManualTime(start);
+        var runs = new List<int>();
+        using var job = new CronJob("* * * * * *", _ => runs.Add((int)(clock.GetUtcNow() - start).TotalSeconds), new CronJobOptions
+        {
+            TimeZone = TimeZoneInfo.Utc,
+            MinimumInterval = TimeSpan.FromSeconds(intervalSeconds),
+            StartAt = startAtSecond is int s ? start.AddSeconds(s) : null,
+            TimeProvider = clock,
+        });
+        clock.Advance(TimeSpan.FromSeconds(8));
+        await job.TriggerAsync();
+        DateTimeOffset? next = job.GetNextRun();
+        clock.Advance(TimeSpan.FromSeconds(expected[3] - 8));
+        Assert.Equal(expected, runs);
+        if (startAtSecond is null)
+        {
+            Assert.Equal(start.AddSeconds(expected[2]), next);
+        }
+    }
+
     [Fact]
     public async Task NextRunCountsTheIntervalFromTheLastRun()
     {
