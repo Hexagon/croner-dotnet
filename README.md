@@ -377,7 +377,7 @@ dotnet run -c Release --project benchmarks/Croner.Benchmarks -- --filter '*'
 
 The pattern syntax, DST rules and test cases are shared with croner for JavaScript and croner-rust. When one of them changes behaviour, port the change and its test cases here.
 
-Releases are published to NuGet by `.github/workflows/build.yml` through trusted publishing: push a tag such as `v1.0.0` and the package is built, tested and pushed with that version.
+Releases are published to NuGet by `.github/workflows/build.yml` through trusted publishing: push a tag such as `v1.0.0` and the package is built, tested and pushed with that version. The GitHub release is then created with the version's section of `CHANGELOG.md` as its notes.
 
 ## License
 
